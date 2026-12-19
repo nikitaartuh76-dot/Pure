@@ -1,0 +1,20 @@
+# Compiled binaries & third-party runtime DLLs (fetched automatically by build.ps1)
+*.exe
+*.dll
+*.pdb
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Release packaging output
+dist/
+*.zip
+*.nupkg
+*.bak
+
+# IDE & OS files
+.vs/
+.vscode/
+Thumbs.db
+Desktop.ini

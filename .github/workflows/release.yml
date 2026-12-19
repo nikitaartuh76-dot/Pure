@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - 'v*'
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -21,9 +23,26 @@ jobs:
         with:
           python-version: '3.12'
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Build, Test & Package (Windows PowerShell 5.1)
         shell: powershell
         run: .\package.ps1
+
+      - name: Verify extracted archive
+        shell: powershell
+        run: |
+          $zip = 'dist/Prism-win-x64.zip'
+          if ((Get-FileHash $zip).Hash -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw 'Checksum mismatch' }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP/Prism"
+          Set-Location "$env:RUNNER_TEMP/Prism"
+          foreach ($file in 'Prism.exe','ui/app.js','ui/styles.css','ui/index.html','licenses/NOTICE.txt') {
+            if (!(Test-Path $file)) { throw "Missing $file" }
+          }
+          $reply = '{"seq":1,"op":"inspect","app":"Codex","empty":true}' | python -I -u -X utf8 core.py | ConvertFrom-Json
+          if ($reply.result.app -ne 'Codex') { throw 'Backend failed' }
 
       - name: Upload Release Artifact
         uses: actions/upload-artifact@v4

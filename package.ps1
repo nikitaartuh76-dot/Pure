@@ -4,7 +4,7 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
     if (-not $SkipBuild) {
         & .\build.ps1
-        python test_prism.py
+        python -B test_prism.py
         if ($LASTEXITCODE -ne 0) { throw "Тесты не прошли" }
     }
 
@@ -19,14 +19,18 @@ try {
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
     $items = @(
-        'Prism.exe', 'core.py', 'harness.py', 'ru_desc.py', 'icon_resolver.py', 'index.html', 'icons',
+        'Prism.exe', 'core.py', 'harness.py', 'ru_desc.py', 'icon_resolver.py', 'ui', 'icons',
         'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'WebView2Loader.dll',
-        'install.ps1', 'Install.cmd', 'LICENSE', 'README.md'
+        'install.ps1', 'Install.cmd', 'LICENSE', 'README.md', 'README.ru.md', 'THIRD_PARTY_NOTICES.md', 'licenses', 'docs', 'RELEASING.md'
     )
     foreach ($item in $items) {
         if (-not (Test-Path -LiteralPath $item)) { throw "Отсутствует обязательный файл релиза: $item" }
         Copy-Item -LiteralPath $item -Destination (Join-Path $stage $item) -Recurse -Force
     }
+
+    $parserStage = Join-Path $stage 'parsers'
+    New-Item -ItemType Directory -Path $parserStage | Out-Null
+    Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'parsers') -Filter '*.py' -File | Copy-Item -Destination $parserStage
 
     Push-Location -LiteralPath $stage
     try {

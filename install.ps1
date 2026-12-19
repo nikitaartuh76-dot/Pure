@@ -29,7 +29,7 @@ $wvKeys = @(
     'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
     'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 )
-$hasWv2 = $wvKeys | Where-Object { Test-Path $_ } | Select-Object -First 1
+$hasWv2 = $wvKeys | Where-Object { (Get-ItemPropertyValue -LiteralPath $_ -Name pv -ErrorAction SilentlyContinue) -gt [string]"0.0.0.0" } | Select-Object -First 1
 if (-not $hasWv2) {
     Write-Host "Внимание: Microsoft Edge WebView2 Runtime не обнаружен." -ForegroundColor Yellow
     Write-Host "Если окно не откроется, установите: winget install Microsoft.EdgeWebView2Runtime" -ForegroundColor Cyan
@@ -60,12 +60,15 @@ try {
         $srcDir = $tempDir
     }
 
-    Get-Process Prism -ErrorAction SilentlyContinue | Stop-Process -Force
-    Start-Sleep -Milliseconds 300
+    if (Get-Process -Name Prism -ErrorAction SilentlyContinue) {
+        throw 'Сохраните изменения, закройте Prism и повторите установку.'
+    }
 
     New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+    foreach ($subdir in @('ui','parsers')) { New-Item -ItemType Directory -Force -Path (Join-Path $installDir $subdir) | Out-Null }
     $files = @(
-        'Prism.exe', 'core.py', 'harness.py', 'ru_desc.py', 'icon_resolver.py', 'index.html',
+        'Prism.exe', 'core.py', 'harness.py', 'ru_desc.py', 'icon_resolver.py', 'ui\index.html', 'ui\styles.css', 'ui\app.js',
+        'parsers\__init__.py', 'parsers\common.py', 'parsers\evidence.py', 'parsers\codex.py', 'parsers\claude.py', 'parsers\antigravity.py',
         'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'WebView2Loader.dll'
     )
     foreach ($f in $files) {
@@ -75,6 +78,9 @@ try {
     }
     $iconsSrc = Join-Path $srcDir 'icons'
     if (-not (Test-Path -LiteralPath $iconsSrc)) { throw "Не найдена папка icons" }
+    foreach ($notice in @('LICENSE','THIRD_PARTY_NOTICES.md','licenses')) {
+        Copy-Item -LiteralPath (Join-Path $srcDir $notice) -Destination $installDir -Recurse -Force
+    }
     $iconsDst = Join-Path $installDir 'icons'
     if (Test-Path -LiteralPath $iconsDst) { Remove-Item -LiteralPath $iconsDst -Recurse -Force }
     Copy-Item -LiteralPath $iconsSrc -Destination $iconsDst -Recurse -Force
@@ -88,8 +94,11 @@ if ($selfDir -ne $expected -or -not (Test-Path -LiteralPath (Join-Path $expected
     Write-Host "Отмена удаления: скрипт должен запускаться из $expected" -ForegroundColor Red
     exit 1
 }
-Get-Process Prism | Stop-Process -Force
-Start-Sleep -Milliseconds 300
+if (Get-Process -Name Prism -ErrorAction SilentlyContinue) {
+    Add-Type -AssemblyName System.Windows.Forms
+    [System.Windows.Forms.MessageBox]::Show('Сохраните изменения, закройте Prism и повторите удаление.', 'Prism')
+    exit 1
+}
 Remove-Item -LiteralPath (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Prism.lnk') -Force
 Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Prism.lnk') -Force
 Remove-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Prism' -Recurse -Force
@@ -119,7 +128,7 @@ Start-Process -FilePath $psExe -ArgumentList '-NoProfile','-WindowStyle','Hidden
     $regKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Prism'
     New-Item -Path $regKey -Force | Out-Null
     Set-ItemProperty $regKey -Name DisplayName -Value 'Prism — Инспектор контекста ИИ-агентов'
-    Set-ItemProperty $regKey -Name DisplayVersion -Value '1.0.0'
+    Set-ItemProperty $regKey -Name DisplayVersion -Value '0.1.0'
     Set-ItemProperty $regKey -Name Publisher -Value 'Prism'
     Set-ItemProperty $regKey -Name InstallLocation -Value $installDir
     Set-ItemProperty $regKey -Name DisplayIcon -Value "`"$exePath`",0"

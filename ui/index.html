@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Prism</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<style>{{style}}</style>
+</head>
+<body>
+
+<div id="miniBar">
+  <span class="grip" title="Перетащить"></span>
+  <button id="miniExpand" class="grow row" style="padding:3px 6px;justify-content:space-between" title="Раскрыть Prism">
+    <span class="row" style="gap:6px"><i class="dot" id="miniDot"></i><b id="miniApp" style="font-size:13px">Prism</b></span>
+    <span id="miniStat" style="font-variant-numeric:tabular-nums;font-weight:700;color:var(--blue)">—</span>
+  </button>
+</div>
+
+<header>
+  <span class="grip" title="Перетащить окно"></span>
+  <div class="apps" id="appTabs"></div>
+  <div class="grip grow"></div>
+  <div class="win-acts">
+    <button id="dock" title="Привязка к активному окну агента">Свободно</button>
+    <button id="pin" class="icon-btn on" title="Поверх всех окон"></button>
+    <button id="wide" class="icon-btn" title="Широкий / компактный режим"></button>
+    <button id="mini" class="icon-btn" title="Свернуть в мини-индикатор"></button>
+    <button id="close" class="icon-btn" title="Закрыть"></button>
+  </div>
+</header>
+
+<div class="nav-bar">
+  <div class="seg" id="navSeg"></div>
+  <button id="reload" class="icon-btn" title="Обновить данные (F5)"></button>
+</div>
+
+<main id="main"></main>
+
+<footer>
+  <span class="cut grow" id="cwdFoot">Загрузка…</span>
+  <span>{{HOTKEY}}</span><span id="resizeGrip" title="Изменить размер окна"></span>
+</footer>
+
+<dialog id="dlg">
+  <form method="dialog" id="dlgForm">
+    <h3 id="dlgTitle" style="font-size:15.5px;font-weight:600;margin-bottom:4px"></h3>
+    <p id="dlgNote" style="font-size:12.5px;color:var(--sub);overflow-wrap:anywhere"></p>
+    <div id="dlgBody"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px">
+      <button type="button" id="dlgCancel" class="btn-soft">Отмена</button>
+      <button type="submit" id="dlgOk" value="ok" class="btn-primary">Сохранить</button>
+    </div>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
+
+<script>{{script}}</script>
+</body>
+</html>

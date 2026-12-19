@@ -1,72 +1,59 @@
+<img src="docs/prism.png" alt="" width="76">
+
 # Prism
 
-Локальный инспектор контекстного окна, инструкций и инструментов для агентских приложений на Windows: **Codex**, **Antigravity** и **Claude Code**.
+[Русский](README.ru.md) · [Releases](../../releases) · [License](LICENSE)
 
-Prism показывает, чем реально заполнено контекстное окно в выбранной сессии, какие инструкции, скиллы, плагины, MCP-серверы и хуки подключены к харнессу и какие инструменты модель вызывала после каждого вашего сообщения — с расходом токенов на каждый вызов и возможностью открыть/отредактировать файлы прямо из окна.
+Prism is a Windows desktop inspector for Codex, Antigravity and Claude Code. Pick a conversation to see which tools ran after each request, inspect the recorded output and compare the session with the files on disk. The interface is currently in Russian. The screenshots below use fictional data.
 
-## Возможности
+<img src="docs/chat.png" width="420" alt="Conversation, token estimates and a skill read"> <img src="docs/connected.png" width="420" alt="Installed tools and links to the timeline">
 
-- **Визуализация контекстного окна** — двухдуговой индикатор (`База харнесса` vs `Чат и вызовы`), свободный остаток, модель, процент попадания в кэш и квоты.
-- **Лента чата** — реальные сообщения пользователя, а под каждым сообщением список всех вызванных инструментов (скиллы, правила, MCP, чтение/правка файлов, команды, субагенты, сжатия) с расходом токенов (`+N ток.`).
-- **Инструкции сессии** — быстрый просмотр базовых инструкций (`AGENTS.md`, `GEMINI.md`, `CLAUDE.md`, `Memory`, каталог скиллов, схемы MCP и хуки).
-- **Вкладка «Подключено»** — единый автообновляемый каталог всех плагинов (с их иконками), MCP-серверов, правил, скиллов и хуков с описаниями на русском языке.
-- **Встроенный редактор файлов** — безопасное редактирование правил, скиллов и `config.toml` (с проверкой JSON/TOML, предпросмотром diff и автоматической резервной копией в `%LOCALAPPDATA%\PrismInspector\Backups`).
-- **Удобное окно для Windows** — хоткей `Ctrl + Alt + I`, сворачивание в компактный индикатор, закрепление поверх окон и опциональная привязка к окну агента.
+Prism is independent of the agent vendors.
 
-## Требования
+## Run on Windows
 
-- Windows 10 / 11 (x64)
-- **Python 3.11+** в `PATH` (используется только стандартная библиотека, внешние pip-пакеты не нужны)
-- **Microsoft Edge WebView2 Runtime** (уже встроен в Windows 11)
+1. Install Python 3.11 or newer on PATH and the [WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Use Windows 10 or 11 x64.
+2. When a release is available, download **Prism-win-x64.zip** and its **.sha256** file from Releases. Compare the digest with `Get-FileHash .\Prism-win-x64.zip -Algorithm SHA256`.
+3. Extract the entire archive. Run **Prism.exe** directly or use **Install.cmd** for shortcuts and an uninstall entry. Close Prism before updating. An unsigned build may trigger a Windows warning.
 
-## Установка
+## Inspect a session
 
-### Вариант 1: Готовый релиз (рекомендуется)
+Use **Ctrl+Alt+I** to show or hide Prism. Select a provider and open **Чаты** to choose a conversation. **Ctrl+F** searches the timeline, including saved output previews. Enter and Shift+Enter move between matches. **Ctrl+K** opens catalog search. **F5** refreshes the report.
 
-1. Скачайте **`Prism-win-x64.zip`** со страницы [Releases](../../releases/latest).
-2. Распакуйте архив и запустите **`Install.cmd`** — Prism установится в `%LOCALAPPDATA%\Programs\Prism`, создаст ярлыки в меню «Пуск» и на рабочем столе и появится в стандартном списке «Приложения» Windows для удаления.
-3. Либо просто запустите **`Prism.exe`** из распакованной папки без установки (портативный режим).
+- **Лента чата** groups events by the preceding user message. Select a row for its source and recorded output. For linked files the journal and the current file are separate views.
+- **Подключено** lists configured resources. A catalog entry indicates availability. A call records a request. A matching skill header in the result indicates returned text. An explicit skill message is separate evidence of prompt content. None proves the model followed the instructions.
+- Use **К событию** to jump to the first matched skill or MCP call. A name match can be ambiguous. A missing event can mean the provider omitted it.
 
-### Вариант 2: Сборка из исходников
+| Source | Last reported input | Tool evidence | Instructions |
+|---|---|---|---|
+| Codex | Token usage and window when logged | Call IDs, recognized shell reads | Recorded message blocks and tool definitions |
+| Antigravity | Input plus cache reads when available | Planner calls, results associated by order | Recorded system events and local files |
+| Claude Code | Input plus cache reads and writes | Tool use and result IDs | Recorded metadata and local files |
 
-Visual Studio и .NET SDK **не нужны** — `build.ps1` использует встроенный в Windows компилятор `.NET Framework` (`csc.exe`) и автоматически скачивает официальные DLL `Microsoft.Web.WebView2` с NuGet.
+**≈** marks estimates. **—** means unknown. Counts reflect the last reported request. The instruction share uses a character heuristic. Tool sizes use logged arguments and output or, for Antigravity, a proportional share of input growth. They cannot be added to reconstruct a bill. After compaction the split is hidden. Missing model limits use editable defaults. Search and previews can be truncated. Recent usage loads gradually for up to 15 sessions.
+
+## Action cards and the window
+
+Click a category below a message to filter records and recalculate estimated tokens. Errors also belong to the original action category. Expand a card for recorded fields, then open its journal preview. The app extracts evidence locally without a language model. Proposed edits describe the request. Time to response can include waiting. Tool availability and output vary by provider.
+
+Drag the grip at the left of the header to move Prism. Drag a border or the bottom right corner to resize it. The free window remembers its bounds.
+
+## Privacy and editing
+
+Prism reads local logs and configuration in the user profile. Remote icon downloads are off by default. Setting `PRISM_REMOTE_ICONS=1` permits requests to Simple Icons and Google that can disclose brand names and server domains. The SDK download during builds is separate.
+
+Masking is best effort. Raw files, backups, logs and screenshots can contain credentials. Review everything before sharing. Saves validate JSON and TOML, check for external edits and keep the original under `%LOCALAPPDATA%\PrismInspector\Backups`. Settings, WebView data and backups may remain after uninstall. Editing a file changes the disk copy and does not rewrite previous prompts.
+
+## Build and test
+
+From a source checkout on Windows, with Node.js available for the JavaScript syntax check, run the following in PowerShell.
 
 ```powershell
-git clone https://github.com/<ВАШ_ЛОГИН>/prism.git
-cd prism
 .\build.ps1
+python test_prism.py
 .\Prism.exe
 ```
 
-Чтобы установить собранную версию с ярлыками в систему:
+The build uses the Windows .NET Framework compiler and retrieves a pinned WebView2 SDK from NuGet when required. No pip dependencies are needed. Close Prism and run `.\package.ps1` to rebuild, test and create a ZIP and SHA-256 file under `dist`. See [release checks](RELEASING.md).
 
-```powershell
-.\install.ps1
-```
-
-Чтобы собрать ZIP-архив для релиза (`dist\Prism-win-x64.zip`):
-
-```powershell
-.\package.ps1
-```
-
-## Приватность и безопасность
-
-- Prism работает **полностью локально**: не отправляет телеметрию и не обращается в сеть при работе (в окне включён строгий `Content-Security-Policy: default-src 'none'`).
-- Все токены, ключи API и пароли в логах команд автоматически маскируются (`••••`) перед отображением.
-- Перед сохранением любого отредактированного файла создаётся резервная копия в `%LOCALAPPDATA%\PrismInspector\Backups`.
-
-## Структура проекта
-
-- `Prism.cs`, `Dock.cs` — лёгкая оболочка WPF + WebView2, хоткей `Ctrl + Alt + I` и привязка к окну агента.
-- `core.py` — локальный JSON-RPC мост, поиск сессий и безопасное сохранение файлов/конфигов.
-- `harness.py` — разбор конфигов, плагинов, MCP, скиллов, хуков и журналов сессий Codex, Antigravity и Claude Code.
-- `icon_resolver.py` — динамический поиск иконок плагинов/скиллов на диске пользователя и локально кэшируемая подгрузка бренд-иконок для внешних MCP и плагинов.
-- `ru_desc.py` — русские описания популярных плагинов, MCP-серверов и скиллов.
-- `index.html` — интерфейс приложения.
-- `icons/` — локальные векторные иконки ([Lucide](https://lucide.dev/), лицензия ISC; [Simple Icons](https://simpleicons.org/), лицензия CC0).
-- `build.ps1`, `install.ps1`, `Install.cmd`, `package.ps1` — сборка, установка и упаковка релиза.
-
-## Лицензия
-
-[MIT](LICENSE)
+Prism code uses the [MIT license](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md).

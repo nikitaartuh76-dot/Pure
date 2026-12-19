@@ -1,4 +1,5 @@
 ﻿$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Push-Location -LiteralPath $PSScriptRoot
 try {
@@ -13,6 +14,7 @@ try {
         try {
             $zip = Join-Path $tmp 'webview2.zip'
             Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$wvVersion/microsoft.web.webview2.$wvVersion.nupkg" -OutFile $zip -UseBasicParsing
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne 'CE932A5FC2E49A050839434EEC3D31F8FF0B7CB8E2FFCC79CB541B256F4B1F2B') { throw 'WebView2 SDK checksum mismatch' }
             Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
             Copy-Item -LiteralPath "$tmp\lib\net462\Microsoft.Web.WebView2.Core.dll" -Destination . -Force
             Copy-Item -LiteralPath "$tmp\lib\net462\Microsoft.Web.WebView2.Wpf.dll" -Destination . -Force
@@ -26,7 +28,7 @@ try {
     $csc = Join-Path $f 'csc.exe'
     if (-not (Test-Path -LiteralPath $csc)) { throw "Не найден компилятор .NET Framework ($csc)" }
 
-    & $csc /nologo /target:winexe /platform:x64 /out:Prism.exe `
+    & $csc /nologo /target:winexe /platform:x64 /out:Prism.exe /win32icon:Prism.ico `
         /r:System.Drawing.dll `
         /r:Microsoft.Web.WebView2.Core.dll `
         /r:Microsoft.Web.WebView2.Wpf.dll `

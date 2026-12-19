@@ -18,8 +18,6 @@ SLUG_ALIASES={
     'next':'nextdotjs','nextjs':'nextdotjs','node':'nodedotjs','nodejs':'nodedotjs',
     'playwright':'playwright','puppeteer':'puppeteer','chrome-devtools':'googlechrome','chrome':'googlechrome',
     'brave-search':'brave','hf':'huggingface','mongo':'mongodb','ms-excel':'microsoftexcel',
-    'spreadsheets':'microsoftexcel','documents':'microsoftword','docx':'microsoftword',
-    'presentations':'microsoftpowerpoint','pdf':'adobeacrobatreader','browser':'googlechrome',
 }
 GENERIC_SKIP={'mcp','server','tools','app','plugin','skill','skills','rules','hooks','default','local','custom','core','helper','agent','agents','code','file','files','filesystem','memory','fetch','search','shell','terminal','bash','cmd','git','plan','hud','swarm'}
 
@@ -74,7 +72,7 @@ def to_data_uri(p,max_bytes=260_000):
         _mem_set(k,sig,val);return val
     except OSError:return ''
 
-def find_local_icon(folder,meta=None):
+def find_local_icon(folder,meta=None,declared_only=False):
     """Scan any plugin or skill directory safely for its own icon/logo file."""
     if not folder:return ''
     try:
@@ -82,19 +80,25 @@ def find_local_icon(folder,meta=None):
         if d.is_symlink() or not d.is_dir():return ''
         dsig=d.stat().st_mtime_ns
     except OSError:return ''
-    mkey='dir:'+str(d)
-    hit=_mem_get(mkey,dsig)
-    if hit is not None:return hit
     meta=meta if isinstance(meta,dict) else {}
     iface=meta.get('interface') if isinstance(meta.get('interface'),dict) else {}
-    for rel in (meta.get('logo'),meta.get('icon'),iface.get('composerIcon'),iface.get('icon'),iface.get('logo')):
+    declared=[meta.get(k) for k in ('logo','icon','icon_small','icon_large')]
+    declared.extend(iface.get(k) for k in ('composerIcon','icon','logo','icon_small','icon_large'))
+    icons=meta.get('icons')
+    if isinstance(icons,list):
+        declared.extend(i.get('src') for i in icons if isinstance(i,dict))
+    for rel in declared:
         if not isinstance(rel,str) or not rel.strip():continue
         rp=Path(rel)
         if rp.is_absolute() or rp.drive or '..' in rp.parts or str(rel).startswith(('\\\\','//')):continue
         safe=_safe_within(d,d/rp)
         if safe:
             uri=to_data_uri(safe)
-            if uri:_mem_set(mkey,dsig,uri);return uri
+            if uri:return uri
+    if declared_only:return ''
+    mkey='dir:'+str(d)
+    hit=_mem_get(mkey,dsig)
+    if hit is not None:return hit
     cands=[];stem_hint=d.name.lower()
     def scan(cur,depth):
         try:entries=list(cur.iterdir())
@@ -106,7 +110,7 @@ def find_local_icon(folder,meta=None):
                     if depth<2 and e.name.lower() not in SKIP_DIRS:scan(e,depth+1)
                 elif e.suffix.lower() in IMG_EXT:
                     nm=e.name.lower()
-                    if ICON_NAME_RE.search(nm) or stem_hint in nm or cur.name.lower() in ('assets','icons','images','img','.claude-plugin','.codex-plugin'):
+                    if ICON_NAME_RE.search(nm) or stem_hint in nm:
                         sz=e.stat().st_size
                         if sz>260_000 or sz<80:continue
                         score=(40 if e.suffix.lower()=='.svg' else 25 if e.suffix.lower()=='.png' else 10)
@@ -201,6 +205,7 @@ def resolve_remote_icon(name,url='',homepage=''):
         if p.is_file():
             uri=to_data_uri(p)
             if uri:_mem_set(mkey,0,uri);return uri
+    if os.getenv('PRISM_REMOTE_ICONS') != '1':return ''
     miss=CACHE_DIR/(cache_key+'.miss')
     if miss.is_file():
         try:

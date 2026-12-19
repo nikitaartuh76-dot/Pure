@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.Text;
 using System.Diagnostics;
+using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -9,76 +11,195 @@ using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Wpf;
 using Microsoft.Web.WebView2.Core;
 partial class Prism:Window {
+ [StructLayout(LayoutKind.Sequential)] struct RECT {public int L,T,R,B;}
+ [StructLayout(LayoutKind.Sequential)] struct MONITORINFO {public int cbSize;public RECT rcMonitor;public RECT rcWork;public uint dwFlags;}
  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int attr,ref int value,int size);
  [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h,int id,uint mods,uint key);
  [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h,int id);
  [DllImport("user32.dll")] static extern bool ReleaseCapture();
  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr wp,IntPtr lp);
+ [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h,uint flags);
+ [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr mon,ref MONITORINFO mi);
  [STAThread] static void Main(){new Application().Run(new Prism());}
- Process py;IntPtr handle;bool mini,wide,dirty,registered;WindowChrome chrome;
- void SizePanel(){
-  var r=SystemParameters.WorkArea;double right=Left+Width,bottom=Top+Height;
+ Process py;IntPtr handle;bool mini,wide,dirty,registered,closing,pageLoaded;WindowChrome chrome;
+ SemaphoreSlim gate=new SemaphoreSlim(1);
+ double savedW=640,savedH=760;
+
+ static string EscapeJson(string s){
+  if(string.IsNullOrEmpty(s))return "";
+  var sb=new StringBuilder(s.Length+8);
+  foreach(char c in s){
+   if(c=='\\')sb.Append("\\\\");
+   else if(c=='"')sb.Append("\\\"");
+   else if(c=='\r')sb.Append("\\r");
+   else if(c=='\n')sb.Append("\\n");
+   else if(c=='\t')sb.Append("\\t");
+   else if(c<0x20)sb.Append("\\u").Append(((int)c).ToString("x4"));
+   else sb.Append(c);
+  }
+  return sb.ToString();
+ }
+
+ static void CopyClipboard(string text){
+  for(int i=0;i<3;i++){
+   try{Clipboard.SetDataObject(text,true);return;}
+   catch(COMException){Thread.Sleep(25);}
+   catch{return;}
+  }
+ }
+
+ Rect CurrentWorkArea(){
+  try{
+   if(handle!=IntPtr.Zero){
+    var mon=MonitorFromWindow(handle,2);
+    var mi=new MONITORINFO{cbSize=Marshal.SizeOf(typeof(MONITORINFO))};
+    if(mon!=IntPtr.Zero&&GetMonitorInfo(mon,ref mi)){
+     double scale=GetDpiForWindow(handle)/96.0;if(scale<=0)scale=1;
+     return new Rect(mi.rcWork.L/scale,mi.rcWork.T/scale,(mi.rcWork.R-mi.rcWork.L)/scale,(mi.rcWork.B-mi.rcWork.T)/scale);
+    }
+   }
+  }catch{}
+  return SystemParameters.WorkArea;
+ }
+
+ void SizePanel(bool forcePreset=false){
+  if(WindowState==WindowState.Maximized)WindowState=WindowState.Normal;
+  var r=CurrentWorkArea();double right=Left+Width,bottom=Top+Height;
   if(chrome!=null)chrome.ResizeBorderThickness=new Thickness(mini?0:6);
   ResizeMode=mini?ResizeMode.NoResize:ResizeMode.CanResize;
-  MinWidth=mini?220:500;MinHeight=mini?38:480;
-  Width=Math.Min(r.Width,mini?264:wide?1000:640);Height=Math.Min(r.Height-16,mini?40:wide?800:760);
-  Left=Math.Max(r.Left,Math.Min(r.Right-Width,right-Width));Top=Math.Max(r.Top,Math.Min(bottom-Height,r.Bottom-Height));
+  MinWidth=mini?220:Math.Min(500,Math.Max(320,r.Width-24));
+  MinHeight=mini?38:Math.Min(480,Math.Max(280,r.Height-24));
+  double targetW=mini?264:(forcePreset?(wide?1000:640):(wide?1000:savedW));
+  double targetH=mini?40:(forcePreset?(wide?800:760):(wide?800:savedH));
+  Width=Math.Min(r.Width-8,Math.Max(MinWidth,targetW));
+  Height=Math.Min(r.Height-16,Math.Max(MinHeight,targetH));
+  if(!dock){
+   Left=Math.Max(r.Left,Math.Min(r.Right-Width,right-Width));
+   Top=Math.Max(r.Top,Math.Min(bottom-Height,r.Bottom-Height));
+  }
  }
+
+ void SaveUserSize(){
+  if(!mini&&!wide&&ActualWidth>=420&&ActualHeight>=360){savedW=ActualWidth;savedH=ActualHeight;}
+ }
+
  IntPtr Hook(IntPtr h,int msg,IntPtr w,IntPtr l,ref bool handled){
-  if(msg==0x312&&w.ToInt32()==77){if(IsVisible&&IsActive&&!mini){paused=true;Hide();}else{paused=false;manual=true;mini=false;SizePanel();Show();Activate();}handled=true;}
+  if(msg==0x312&&w==(IntPtr)77){
+   if(IsVisible&&IsActive&&!mini){paused=true;Hide();}
+   else{paused=false;manual=true;if(mini){mini=false;SizePanel();}Show();Activate();}
+   handled=true;
+  }
   return IntPtr.Zero;
  }
+
+ static string FindPython(){
+  var path=Environment.GetEnvironmentVariable("PATH")??"";
+  string fallback="python.exe";
+  foreach(var dir in path.Split(new[]{';'},StringSplitOptions.RemoveEmptyEntries)){
+   try{
+    var cand=Path.Combine(dir.Trim(),"python.exe");
+    if(!File.Exists(cand))continue;
+    if(cand.IndexOf("\\WindowsApps\\",StringComparison.OrdinalIgnoreCase)>=0)continue;
+    return cand;
+   }catch{}
+  }
+  return fallback;
+ }
+
  Prism(){
   mini=false;dock=false;Title="Prism · Инспектор контекста";WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.CanResize;Topmost=true;Background=Brushes.Transparent;
   chrome=new WindowChrome{CaptionHeight=0,ResizeBorderThickness=new Thickness(6),GlassFrameThickness=new Thickness(-1),UseAeroCaptionButtons=false};
   WindowChrome.SetWindowChrome(this,chrome);
-  var r=SystemParameters.WorkArea;Width=640;Height=760;Left=r.Right-Width-24;Top=r.Bottom-Height-32;SizePanel();
+  var r=SystemParameters.WorkArea;Width=savedW;Height=savedH;Left=r.Right-Width-24;Top=r.Bottom-Height-32;SizePanel(true);
   var root=AppDomain.CurrentDomain.BaseDirectory;
   var w=new WebView2();w.DefaultBackgroundColor=System.Drawing.Color.Transparent;Content=w;
+  SizeChanged+=(s,e)=>SaveUserSize();
   SourceInitialized+=(s,e)=>{
    handle=new WindowInteropHelper(this).Handle;var src=HwndSource.FromHwnd(handle);src.CompositionTarget.BackgroundColor=Colors.Transparent;
    src.AddHook(Hook);registered=RegisterHotKey(handle,77,0x4003,0x49);
    int dark=0,round=2;
    DwmSetWindowAttribute(handle,20,ref dark,4);DwmSetWindowAttribute(handle,33,ref round,4);
   };
-  Closing+=(s,e)=>{if(dirty)e.Cancel=MessageBox.Show(this,"Выйти без сохранения правок?","Prism",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes;};
-  Closed+=(s,e)=>{if(registered)UnregisterHotKey(handle,77);if(py!=null&&!py.HasExited)py.Kill();};
+  Closing+=(s,e)=>{
+   if(dirty){
+    if(!IsVisible){Show();Activate();}
+    e.Cancel=MessageBox.Show(this,"Выйти без сохранения правок?","Prism",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes;
+   }
+  };
+  Closed+=(s,e)=>{
+   closing=true;
+   if(registered)UnregisterHotKey(handle,77);
+   try{if(py!=null&&!py.HasExited)py.Kill();}catch{}
+   try{if(py!=null)py.Dispose();}catch{}
+   try{gate.Dispose();}catch{}
+  };
   Loaded+=async(s,e)=>{
    try{
-    var start=new ProcessStartInfo("python.exe","-I -u -X utf8 core.py"){WorkingDirectory=root,CreateNoWindow=true,UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,StandardOutputEncoding=System.Text.Encoding.UTF8};
+    var start=new ProcessStartInfo(FindPython(),"-I -u -X utf8 core.py"){
+     WorkingDirectory=root,CreateNoWindow=true,UseShellExecute=false,
+     RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
+     StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8
+    };
     py=Process.Start(start);
-    py.OutputDataReceived+=(a,b)=>{if(b.Data!=null)Dispatcher.BeginInvoke(new Action(()=>{if(w.CoreWebView2!=null)w.CoreWebView2.PostWebMessageAsJson(b.Data);}));};
-    py.BeginOutputReadLine();
+    py.ErrorDataReceived+=(a,b)=>{};
+    py.BeginErrorReadLine();
     var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"PrismInspector","WebView"));
     await w.EnsureCoreWebView2Async(env);
     var v=w.CoreWebView2;v.Settings.AreHostObjectsAllowed=false;v.Settings.IsZoomControlEnabled=false;
     v.NewWindowRequested+=(a,b)=>b.Handled=true;
-    v.NavigationStarting+=(a,b)=>{if(b.Uri!="about:blank"&&!b.Uri.StartsWith("data:text/html"))b.Cancel=true;};
-    var gate=new System.Threading.SemaphoreSlim(1);
-    v.WebMessageReceived+=async(a,b)=>{
-     var json=b.WebMessageAsJson;
-     if(json.StartsWith("\"")){
-      var cmd=b.TryGetWebMessageAsString()??"";
-      if(cmd.StartsWith("copy:")){Clipboard.SetText(cmd.Substring(5));return;}
-      switch(cmd){
-       case "dock":dock=!dock;last=IntPtr.Zero;paused=false;Report();break;
-       case "drag":if(dock){dock=false;Report();}if(WindowState==WindowState.Maximized)WindowState=WindowState.Normal;ReleaseCapture();SendMessage(handle,0xA1,new IntPtr(2),IntPtr.Zero);break;
-       case "compact":mini=true;SizePanel();break;
-       case "unfold":mini=false;SizePanel();break;
-       case "mini":mini=!mini;SizePanel();break;
-       case "wide":wide=!wide;mini=false;SizePanel();break;
-       case "pin":Topmost=!Topmost;break;
-       case "dirty":dirty=true;break;
-       case "clean":dirty=false;break;
-       case "close":Close();break;
-      }return;}
-     var bytes=System.Text.Encoding.UTF8.GetBytes(json+"\n");await gate.WaitAsync();
-     try{await py.StandardInput.BaseStream.WriteAsync(bytes,0,bytes.Length);await py.StandardInput.BaseStream.FlushAsync();}finally{gate.Release();}
+    v.NavigationStarting+=(a,b)=>{if(pageLoaded||(b.Uri!="about:blank"&&!b.Uri.StartsWith("data:text/html")))b.Cancel=true;};
+    py.OutputDataReceived+=(a,b)=>{
+     if(closing||string.IsNullOrEmpty(b.Data))return;
+     var line=b.Data;
+     Dispatcher.BeginInvoke(new Action(()=>{
+      if(closing||w.CoreWebView2==null)return;
+      try{w.CoreWebView2.PostWebMessageAsJson(line);}catch{}
+     }));
     };
-    notify=(label,ag)=>v.PostWebMessageAsJson("{\"dock\":\""+label+"\",\"activeApp\":\""+ag+"\"}");
-    v.NavigationCompleted+=(a,b)=>{Report();StartDock();};
-    v.NavigateToString(File.ReadAllText(Path.Combine(root,"index.html"),System.Text.Encoding.UTF8).Replace("HOTKEY",registered?"Ctrl + Alt + I":"Хоткей занят"));
-   }catch(Exception ex){MessageBox.Show(ex.Message);Close();}
+    py.BeginOutputReadLine();
+    v.WebMessageReceived+=async(a,b)=>{
+     try{
+      if(closing)return;
+      var json=b.WebMessageAsJson;
+      if(string.IsNullOrEmpty(json))return;
+      if(json.StartsWith("\"")){
+       var cmd=b.TryGetWebMessageAsString()??"";
+       if(cmd.StartsWith("copy:")){CopyClipboard(cmd.Substring(5));return;}
+       switch(cmd){
+        case "dock":dock=!dock;if(!dock){target=IntPtr.Zero;targetAgent="";}last=IntPtr.Zero;paused=false;manual=false;Report();break;
+        case "drag":if(dock){dock=false;target=IntPtr.Zero;targetAgent="";Report();}if(WindowState==WindowState.Maximized)WindowState=WindowState.Normal;ReleaseCapture();SendMessage(handle,0xA1,new IntPtr(2),IntPtr.Zero);break;
+        case "compact":SaveUserSize();mini=true;SizePanel();break;
+        case "unfold":mini=false;SizePanel();break;
+        case "mini":if(!mini)SaveUserSize();mini=!mini;SizePanel();break;
+        case "wide":if(!mini&&!wide)SaveUserSize();wide=!wide;mini=false;SizePanel(true);break;
+        case "pin":Topmost=!Topmost;break;
+        case "dirty":dirty=true;break;
+        case "clean":dirty=false;break;
+        case "close":Close();break;
+       }return;
+      }
+      if(!json.StartsWith("{"))return;
+      if(py==null||py.HasExited){
+       if(!closing&&w.CoreWebView2!=null)try{w.CoreWebView2.PostWebMessageAsJson("{\"backendExited\":true}");}catch{}
+       return;
+      }
+      var bytes=Encoding.UTF8.GetBytes(json+"\n");
+      await gate.WaitAsync();
+      try{
+       if(!closing&&py!=null&&!py.HasExited){
+        await py.StandardInput.BaseStream.WriteAsync(bytes,0,bytes.Length);
+        await py.StandardInput.BaseStream.FlushAsync();
+       }
+      }finally{if(!closing)gate.Release();}
+     }catch{}
+    };
+    notify=(label,ag)=>{
+     if(closing||w.CoreWebView2==null)return;
+     try{w.CoreWebView2.PostWebMessageAsJson("{\"dock\":\""+EscapeJson(label)+"\",\"activeApp\":\""+EscapeJson(ag)+"\"}");}catch{}
+    };
+    v.NavigationCompleted+=(a,b)=>{pageLoaded=true;Report();StartDock();};
+    v.NavigateToString(File.ReadAllText(Path.Combine(root,"index.html"),Encoding.UTF8).Replace("{{HOTKEY}}",registered?"Ctrl + Alt + I":"Хоткей занят"));
+   }catch(Exception ex){MessageBox.Show("Ошибка запуска Prism: "+ex.Message,"Prism",MessageBoxButton.OK,MessageBoxImage.Error);Close();}
   };
  }
 }

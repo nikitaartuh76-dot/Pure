@@ -112,11 +112,13 @@ RU={
 }
 
 def describe(kind,name,raw='',scope=''):
-    k=str(name or '').strip().lower()
-    short=k.split(':')[-1]
-    for cand in (k,short,k.replace('_','-'),short.replace('_','-')):
-        if cand in RU:return RU[cand]
+    scope=str(scope or '')
     raw=str(raw or '').strip()
+    if kind in ('plugin','mcp','skill'):
+        k=str(name or '').strip().lower()
+        short=k.split(':')[-1]
+        for cand in (k,short,k.replace('_','-'),short.replace('_','-'),k.replace('-','_'),short.replace('-','_')):
+            if cand in RU:return RU[cand]
     if raw and CYR.search(raw):return raw[:240]
     if kind=='rule':
         if 'Проект' in scope:return 'Инструкции уровня проекта: добавляются в контекст при работе в этой папке.'
@@ -125,7 +127,8 @@ def describe(kind,name,raw='',scope=''):
     if kind=='hook':
         return f'Автоматический обработчик события ({name}), запускаемый харнессом.'
     if kind=='mcp':
-        return f'Внешний MCP-сервер инструментов ({raw[:110]}).' if raw else 'Внешний MCP-сервер инструментов.'
+        prefix='Встроенный MCP-сервер' if 'Встроен' in scope else 'Внешний MCP-сервер инструментов'
+        return f'{prefix} ({raw[:110]}).' if raw else f'{prefix}.'
     if kind=='plugin':
-        return 'Подключённый плагин расширения для агентского приложения.'
+        return raw[:220] if raw else 'Подключённый плагин расширения для агентского приложения.'
     return raw[:220] if raw else 'Набор локальных инструкций (SKILL.md) для специализированных задач.'

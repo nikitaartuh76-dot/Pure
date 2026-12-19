@@ -1,27 +1,44 @@
-﻿$ErrorActionPreference = 'Stop'
-Set-Location $PSScriptRoot
+﻿param([switch]$SkipBuild)
+$ErrorActionPreference = 'Stop'
+Push-Location -LiteralPath $PSScriptRoot
+try {
+    if (-not $SkipBuild) {
+        & .\build.ps1
+        python test_prism.py
+        if ($LASTEXITCODE -ne 0) { throw "Тесты не прошли" }
+    }
 
-& .\build.ps1
-python test_prism.py
-if ($LASTEXITCODE -ne 0) { throw "Тесты не прошли" }
+    $dist = Join-Path $PSScriptRoot 'dist'
+    $stage = Join-Path $dist 'stage'
+    $zip = Join-Path $dist 'Prism-win-x64.zip'
+    $sha = Join-Path $dist 'Prism-win-x64.zip.sha256'
 
-$dist = Join-Path $PSScriptRoot 'dist'
-$stage = Join-Path $dist 'stage'
-$zip = Join-Path $dist 'Prism-win-x64.zip'
+    foreach ($p in @($stage, $zip, $sha)) {
+        if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+    }
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
-Remove-Item $stage, $zip -Recurse -Force -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    $items = @(
+        'Prism.exe', 'core.py', 'harness.py', 'ru_desc.py', 'icon_resolver.py', 'index.html', 'icons',
+        'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'WebView2Loader.dll',
+        'install.ps1', 'Install.cmd', 'LICENSE', 'README.md'
+    )
+    foreach ($item in $items) {
+        if (-not (Test-Path -LiteralPath $item)) { throw "Отсутствует обязательный файл релиза: $item" }
+        Copy-Item -LiteralPath $item -Destination (Join-Path $stage $item) -Recurse -Force
+    }
 
-$items = @(
-    'Prism.exe', 'core.py', 'harness.py', 'ru_desc.py', 'icon_resolver.py', 'index.html', 'icons',
-    'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'WebView2Loader.dll',
-    'install.ps1', 'Install.cmd', 'LICENSE', 'README.md'
-)
-foreach ($item in $items) {
-    if (Test-Path $item) { Copy-Item $item (Join-Path $stage $item) -Recurse -Force }
+    Push-Location -LiteralPath $stage
+    try {
+        Compress-Archive -Path * -DestinationPath $zip -Force
+    } finally {
+        Pop-Location
+    }
+    Remove-Item -LiteralPath $stage -Recurse -Force
+    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    Set-Content -LiteralPath $sha -Value "$hash  Prism-win-x64.zip" -Encoding Ascii
+    $sizeMb = [math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 2)
+    Write-Host "Готово: $zip ($sizeMb МБ, SHA256: $hash)" -ForegroundColor Green
+} finally {
+    Pop-Location
 }
-
-Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
-Remove-Item $stage -Recurse -Force
-$sizeMb = [math]::Round((Get-Item $zip).Length / 1MB, 2)
-Write-Host "Готово: $zip ($sizeMb МБ)" -ForegroundColor Green

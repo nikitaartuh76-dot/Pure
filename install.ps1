@@ -4,18 +4,35 @@
     [switch]$NoLaunch
 )
 $ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-# 1. Check Python 3.11+ (needed for stdlib tomllib)
-$py = Get-Command python.exe -ErrorAction SilentlyContinue
-if (-not $py) {
+# 1. Check real Python 3.11+ (skip Windows Store alias stub)
+$pyCmd = Get-Command python.exe -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -notmatch '\\WindowsApps\\' } | Select-Object -First 1
+$verOut = ''
+if ($pyCmd) {
+    $verOut = (& $pyCmd.Source -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)
+}
+if (-not $pyCmd -or $LASTEXITCODE -ne 0 -or $verOut -notmatch '^\d+\.\d+$') {
     Write-Host "Для работы Prism нужен Python 3.11+." -ForegroundColor Yellow
     Write-Host "Установите его командой: winget install Python.Python.3.12" -ForegroundColor Cyan
     exit 1
 }
-$verOut = & python.exe -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
 if ([version]$verOut -lt [version]'3.11') {
     Write-Host "Обнаружен Python $verOut, но требуется Python 3.11 или новее." -ForegroundColor Yellow
+    Write-Host "Обновите командой: winget install Python.Python.3.12" -ForegroundColor Cyan
     exit 1
+}
+
+# 2. Check WebView2 Evergreen Runtime
+$wvKeys = @(
+    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+    'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+    'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+)
+$hasWv2 = $wvKeys | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $hasWv2) {
+    Write-Host "Внимание: Microsoft Edge WebView2 Runtime не обнаружен." -ForegroundColor Yellow
+    Write-Host "Если окно не откроется, установите: winget install Microsoft.EdgeWebView2Runtime" -ForegroundColor Cyan
 }
 
 $installDir = Join-Path $env:LOCALAPPDATA 'Programs\Prism'
@@ -23,15 +40,15 @@ $srcDir = $null
 $tempDir = $null
 
 try {
-    if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'Prism.exe'))) {
+    if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Prism.exe'))) {
         $srcDir = $PSScriptRoot
-    } elseif ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'build.ps1'))) {
+    } elseif ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'build.ps1'))) {
         Write-Host "Собираю Prism.exe из исходников..."
         & (Join-Path $PSScriptRoot 'build.ps1')
         $srcDir = $PSScriptRoot
     } else {
-        if (-not $Repo) {
-            throw "Укажите репозиторий GitHub, например: .\install.ps1 -Repo 'username/prism'"
+        if ($Repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
+            throw "Укажите корректный репозиторий GitHub, например: .\install.ps1 -Repo 'username/prism'"
         }
         $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("prism-install-" + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
@@ -39,11 +56,10 @@ try {
         $url = "https://github.com/$Repo/releases/latest/download/Prism-win-x64.zip"
         Write-Host "Скачиваю последний релиз Prism ($url)..."
         Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
-        Expand-Archive -Path $zip -DestinationPath $tempDir -Force
+        Expand-Archive -LiteralPath $zip -DestinationPath $tempDir -Force
         $srcDir = $tempDir
     }
 
-    # Stop running Prism before updating files
     Get-Process Prism -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 300
 
@@ -54,26 +70,36 @@ try {
     )
     foreach ($f in $files) {
         $from = Join-Path $srcDir $f
-        if (-not (Test-Path $from)) { throw "Не найден обязательный файл: $f" }
-        Copy-Item $from (Join-Path $installDir $f) -Force
+        if (-not (Test-Path -LiteralPath $from)) { throw "Не найден обязательный файл: $f" }
+        Copy-Item -LiteralPath $from -Destination (Join-Path $installDir $f) -Force
     }
-    Copy-Item (Join-Path $srcDir 'icons') (Join-Path $installDir 'icons') -Recurse -Force
+    $iconsSrc = Join-Path $srcDir 'icons'
+    if (-not (Test-Path -LiteralPath $iconsSrc)) { throw "Не найдена папка icons" }
+    $iconsDst = Join-Path $installDir 'icons'
+    if (Test-Path -LiteralPath $iconsDst) { Remove-Item -LiteralPath $iconsDst -Recurse -Force }
+    Copy-Item -LiteralPath $iconsSrc -Destination $iconsDst -Recurse -Force
 
-    # Write uninstaller
+    # Safe uninstaller (validates exact Prism dir, zero cmd.exe interpolation, OneDrive-safe Desktop path)
     $uninstallScript = @'
 $ErrorActionPreference = 'SilentlyContinue'
+$expected = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs\Prism'))
+$selfDir = if ($PSScriptRoot) { [System.IO.Path]::GetFullPath($PSScriptRoot) } else { '' }
+if ($selfDir -ne $expected -or -not (Test-Path -LiteralPath (Join-Path $expected 'Prism.exe'))) {
+    Write-Host "Отмена удаления: скрипт должен запускаться из $expected" -ForegroundColor Red
+    exit 1
+}
 Get-Process Prism | Stop-Process -Force
 Start-Sleep -Milliseconds 300
-Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Prism.lnk" -Force
-Remove-Item "$env:USERPROFILE\Desktop\Prism.lnk" -Force
-Remove-Item "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Prism" -Recurse -Force
-$dir = Split-Path -Parent $MyInvocation.MyCommand.Path
-Start-Process cmd.exe -ArgumentList "/c ping 127.0.0.1 -n 2 >nul & rmdir /s /q `"$dir`"" -WindowStyle Hidden
+Remove-Item -LiteralPath (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Prism.lnk') -Force
+Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Prism.lnk') -Force
+Remove-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Prism' -Recurse -Force
+$env:PRISM_UNINSTALL_DIR = $expected
+$psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+Start-Process -FilePath $psExe -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','Start-Sleep -Seconds 2; if ($env:PRISM_UNINSTALL_DIR -and (Test-Path -LiteralPath $env:PRISM_UNINSTALL_DIR)) { Remove-Item -LiteralPath $env:PRISM_UNINSTALL_DIR -Recurse -Force }' -WindowStyle Hidden
 '@
     $uninstallPath = Join-Path $installDir 'uninstall.ps1'
-    Set-Content -Path $uninstallPath -Value $uninstallScript -Encoding UTF8
+    Set-Content -LiteralPath $uninstallPath -Value $uninstallScript -Encoding UTF8
 
-    # Create shortcuts
     $wsh = New-Object -ComObject WScript.Shell
     $exePath = Join-Path $installDir 'Prism.exe'
     $startLnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Prism.lnk'
@@ -88,15 +114,17 @@ Start-Process cmd.exe -ArgumentList "/c ping 127.0.0.1 -n 2 >nul & rmdir /s /q `
         $sc2.Save()
     }
 
-    # Register in Windows Apps & Features (per-user, no admin required)
+    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $uninstCmd = "`"$psExe`" -NoProfile -ExecutionPolicy Bypass -File `"$uninstallPath`""
     $regKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Prism'
     New-Item -Path $regKey -Force | Out-Null
     Set-ItemProperty $regKey -Name DisplayName -Value 'Prism — Инспектор контекста ИИ-агентов'
     Set-ItemProperty $regKey -Name DisplayVersion -Value '1.0.0'
     Set-ItemProperty $regKey -Name Publisher -Value 'Prism'
     Set-ItemProperty $regKey -Name InstallLocation -Value $installDir
-    Set-ItemProperty $regKey -Name DisplayIcon -Value $exePath
-    Set-ItemProperty $regKey -Name UninstallString -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$uninstallPath`""
+    Set-ItemProperty $regKey -Name DisplayIcon -Value "`"$exePath`",0"
+    Set-ItemProperty $regKey -Name UninstallString -Value $uninstCmd
+    Set-ItemProperty $regKey -Name QuietUninstallString -Value $uninstCmd
     Set-ItemProperty $regKey -Name NoModify -Type DWord -Value 1
     Set-ItemProperty $regKey -Name NoRepair -Type DWord -Value 1
 
@@ -105,5 +133,5 @@ Start-Process cmd.exe -ArgumentList "/c ping 127.0.0.1 -n 2 >nul & rmdir /s /q `
         Start-Process -FilePath $exePath -WorkingDirectory $installDir
     }
 } finally {
-    if ($tempDir) { Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($tempDir) { Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue }
 }

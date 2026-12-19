@@ -411,9 +411,11 @@ def check_origins_and_subagent_filter():
             rules=[], plugins=[], mcp=[], hooks=[],
             skills=[harness.skill_file(sk_p, 'Проект · myproj', origin='project')]
         )
+        assert inv['skills'][0]['descEn'] == 'Project skill'
         msgs = harness.annotate(inv, s, [], str(proj))
         sk_call, search_call, plan_call = msgs[0]['calls']
         assert sk_call.get('origin') == 'project' and sk_call.get('originLabel') == 'Из проекта'
+        assert sk_call.get('descriptionEn') == 'Project skill'
         assert not search_call.get('origin') and not plan_call.get('origin')
         inst = harness.session_instructions('Antigravity', s, inv)
         assert any(x['kind'] == 'catalog' for x in inst) and any(x['kind'] == 'system' for x in inst)

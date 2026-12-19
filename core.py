@@ -273,6 +273,8 @@ def list_sessions(include_icons=True):
     out = dict(sessions=ordered, running=running, error=err)
     if include_icons:
         out['icons'] = load_icons()
+        saved_lang = load_settings().get('lang')
+        out['lang'] = saved_lang if saved_lang in ('ru', 'en') else ''
     return out
 
 
@@ -635,8 +637,18 @@ def poll(q):
     return res
 
 
+def set_lang(q):
+    val = str(q.get('lang') or '').lower()
+    if val not in ('ru', 'en'):
+        raise ValueError('Unsupported language')
+    st = load_settings()
+    st['lang'] = val
+    save_settings(st)
+    return dict(lang=val)
+
+
 OPS = {'warm': warm_history, 'list': lambda q: list_sessions(
-    True), 'poll': poll, 'inspect': inspect_target, 'read': fileop, 'save': fileop, 'toggle': toggle_codex, 'set_limit': set_limit, 'reveal': reveal}
+    True), 'poll': poll, 'inspect': inspect_target, 'read': fileop, 'save': fileop, 'toggle': toggle_codex, 'set_limit': set_limit, 'set_lang': set_lang, 'reveal': reveal}
 
 if __name__ == '__main__':
     for line in sys.stdin:

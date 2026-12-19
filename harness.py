@@ -95,13 +95,35 @@ def infer_origin_from_path(path, cwd=''):
     return ''
 
 
+def _en_desc(kind, name, raw, scope, origin):
+    raw = str(raw or '').strip()
+    if raw and not re.search(r'[а-яА-ЯёЁ]', raw):
+        return clean(raw, 260)
+    if kind == 'rule':
+        if origin == 'project' or 'Проект' in scope:
+            return 'Project instructions on disk. Actual inclusion depends on folder and agent settings.'
+        if 'Плагин' in scope:
+            return 'Behavior rules bundled with a plugin.'
+        return 'Global rules file on disk. Check the session timeline to verify inclusion.'
+    if kind == 'hook':
+        return f'Automatic event hook ({name}) triggered by the harness.'
+    if kind == 'mcp':
+        prefix = 'Built-in MCP server' if (origin == 'builtin' or 'Встроен' in scope) else 'External MCP tool server'
+        return f'{prefix} ({raw[:110]}).' if raw else f'{prefix}.'
+    if kind == 'plugin':
+        return 'Installed extension package for the agent harness.'
+    return 'Local SKILL.md instruction set loaded on demand for specialized tasks.'
+
+
 def item(kind, name, path='', **kw):
-    d = dict(kind=kind, name=str(name or ''), path=str(path) if path else '', desc='', scope='',
+    d = dict(kind=kind, name=str(name or ''), path=str(path) if path else '', desc='', descEn='', scope='',
              origin='', originLabel='', state='on', tokens=0, size=0, here=0, recent=0, plugin='', key='', config='', logo='')
     d.update(kw)
     if d['origin'] and not d['originLabel']:
         d['originLabel'] = origin_label(d['origin'], kind)
-    d['desc'] = clean(describe(kind, d['name'], d.get('desc', ''), d.get('scope', '')), 300)
+    raw_desc = d.get('desc', '')
+    d['descEn'] = clean(d.get('descEn') or _en_desc(kind, d['name'], raw_desc, d.get('scope', ''), d.get('origin', '')), 300)
+    d['desc'] = clean(describe(kind, d['name'], raw_desc, d.get('scope', '')), 300)
     return d
 
 
@@ -707,6 +729,7 @@ def annotate(inv, s, usage, cwd=''):
                     sk = None
                 if sk:
                     c['description'] = sk['desc']
+                    c['descriptionEn'] = sk.get('descEn', '')
                     c['hint'] = sk['desc']+' '+c['hint']
                     c['fileKey'] = c['fileKey'] or sk['key']
                     c['filePath'] = c['filePath'] or sk['path']
@@ -744,7 +767,9 @@ def annotate(inv, s, usage, cwd=''):
                                     c.update(logo=own,inheritedLogo=False)
                                 if meta.get('description'):
                                     c['description']=clean(meta['description'],280)
+                                    c['descriptionEn']=c['description']
                         c.setdefault('description',x['desc'])
+                        c.setdefault('descriptionEn',x.get('descEn',''))
                         c['hint'] = x['desc']+' '+c['hint']
             if c['kind'] == 'rule':
                 matches = [x for x in inv.get('rules', []) if c.get('filePath') and canon(x['path']) == canon(c['filePath'])]

@@ -1,10 +1,119 @@
 const $=s=>document.querySelector(s)
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const num=n=>n==null?'—':Math.round(n).toLocaleString('ru-RU')
+let lang=(navigator.language||'').toLowerCase().startsWith('ru')?'ru':'en'
+let lastDockRaw='Свободно'
+const isEn=()=>lang==='en'
+const L=(ru,en)=>lang==='en'?en:ru
+const LOCALE=()=>lang==='en'?'en-US':'ru-RU'
+const num=n=>n==null?'—':Math.round(n).toLocaleString(LOCALE())
 const shortTok=n=>n==null?'—':n>=1000?(n/1000).toFixed(n>=10000?0:1).replace('.0','')+'k':String(n)
-const relTime=t=>{if(!t)return '';const d=typeof t==='number'?new Date(t*1000):new Date(t);return isNaN(d)?'':d.toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}
+const relTime=t=>{if(!t)return '';const d=typeof t==='number'?new Date(t*1000):new Date(t);return isNaN(d)?'':d.toLocaleString(LOCALE(),{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}
 const host=x=>chrome.webview.postMessage(x)
 const SAFE_LOGO_RE=/^data:image\/(?:png|jpeg|webp|x-icon|svg\+xml);base64,[A-Za-z0-9+/=]+$/
+
+const FACT_KEY_EN={
+  'Область':'Scope','Назначение':'Purpose','Файл':'File','Текст навыка':'Skill text','Источник':'Source',
+  'Фрагмент':'Snippet','Тип события':'Event type','Инструмент':'Tool','Обвязка':'Wrapper','Результат':'Result',
+  'Связь':'Matching','Оценка':'Estimate','Время':'Time','Сервер':'Server','Метод':'Method','Библиотека':'Library',
+  'Параметры':'Params','Запрос':'Query','Домен':'Domain','Задача':'Task','Роль':'Role','Модель':'Model',
+  'Команда':'Command','Папка':'Directory','Действие':'Action','Запрошено':'Requested','Смещение':'Offset',
+  'Лимит':'Limit','Для записи':'Write size','Файлы патча':'Patch files','Объём':'Volume','В запросе':'In request',
+  'Ошибка ответа':'Error','Идентификатор':'ID','Состояние':'Status','Ответ':'Response','Блоки ответа':'Response blocks',
+  'В ответе':'In response','Первые записи':'First entries','Всего по данным сервиса':'Service total',
+  'Код выхода':'Exit code','Длительность':'Duration','До ответа':'Time to response','Вывод в логе':'Logged output',
+  'Отчёт тестов':'Test summary','Фрагмент ответа':'Response snippet','Пути в запросе':'Requested paths',
+  'Событие':'Event','Журнал':'Log'
+}
+const PHRASE_EN={
+  'Глобальное (ваше)':'Global (yours)','Глобальный':'Global','Глобальная':'Global',
+  'Общий ~/.agents':'Shared ~/.agents','Встроен в Antigravity':'Built into Antigravity',
+  'Встроен в Codex':'Built into Codex','Системный Codex':'System Codex','Ваш конфиг':'Your config',
+  'Проект':'Project','Встроенный':'Built-in','Встроенная':'Built-in','Из проекта':'Project',
+  'Вручную':'Manual','Приблизительный лимит':'Estimated limit','Лимит из журнала':'From log',
+  'Запуск тестов':'Run tests','Сборка проекта':'Build project','Проверка состояния Git':'Git status',
+  'Просмотр изменений Git':'Git diff','Поиск по тексту':'Text search','Чтение файла':'Read file',
+  'Показаны первые 50 замен':'Showing first 50 edits','Часть полей сокращена источником':'Some fields were truncated by source',
+  'Текущая сессия':'Current session','Без активного чата (только конфиг на диске)':'No active chat (disk config only)',
+  'Сжатие контекста':'Context compaction','Системное сообщение':'System message','Ошибка выполнения':'Execution error',
+  'Состав окна до этой точки мог измениться':'Context before this point may have changed',
+  'Событие Antigravity · SYSTEM_MESSAGE':'Antigravity event · SYSTEM_MESSAGE',
+  'Инструкция в журнале':'Instruction in log','Системная ошибка шага':'System step error',
+  'Выполнение кода обвязки':'Wrapper code execution','Ожидание результата операции':'Waiting for operation result',
+  'Выполнение JavaScript':'Run JavaScript','Изменение файлов по патчу':'Apply file patch',
+  'Уведомление пользователя':'User notification','Запрос уточнения у пользователя':'User input request',
+  'Поиск информации в интернете':'Web search','Управление задачей':'Task management',
+  'Отправка сообщения':'Send message','Планирование действия':'Schedule action',
+  'Обновление плана':'Update plan','Обновление текущей цели':'Update focus',
+  'Просмотр содержимого папки':'List directory','Поиск текста в файлах':'Search text in files',
+  'Поиск файлов по шаблону':'Find files by glob','Поиск текста по выражению':'Search text by pattern',
+  'Обновление списка задач':'Update todo list','Загрузка страницы':'Fetch web page',
+  'Передача ввода запущенному процессу':'Write stdin to process','Инструмент харнесса':'Harness tool',
+  'Запуск субагента':'Invoke subagent','Настройка субагента':'Configure subagent','Команда терминала':'Terminal command',
+  'Изменение файла':'Edit file','Запись файла':'Write file','Поиск в интернете':'Web search',
+  'Системные инструкции Codex':'Codex system instructions','Контекст приложения Codex':'Codex app context',
+  'Инструкции AGENTS.md':'AGENTS.md instructions','В журнале модели':'In model log','До сжатия · архив':'Before compaction · archive',
+  'Краткие описания SKILL.md на диске':'SKILL.md summaries on disk','Подключённые серверы и их инструменты':'Connected servers & tools',
+  'Оценка по первому запросу в журнале':'Estimated from first turn in log'
+}
+function trText(s){
+  if(!isEn()||!s)return String(s??'')
+  const str=String(s)
+  if(PHRASE_EN[str])return PHRASE_EN[str]
+  return str
+    .replace(/^Плагин /,'Plugin ')
+    .replace(/^Проект · /,'Project · ')
+    .replace(/^Чат · /,'Chat · ')
+    .replace(/^Чат \(/,'Chat (')
+    .replace(/^Инструменты: /,'Tools: ')
+    .replace(/^Каталог навыков \((\d+)\)$/,'Skills catalog ($1)')
+    .replace(/^Схемы MCP-серверов \((\d+)\)$/,'MCP server schemas ($1)')
+    .replace(/^Системный промпт и инструменты /,'System prompt & tools · ')
+    .replace(/^Строки /,'Lines ')
+    .replace(/^Элементов в списке: /,'Items: ')
+    .replace(/(\d+)\s+строк\s*·\s*(\d+)\s+симв\.$/,'$1 lines · $2 chars')
+    .replace(/\s+строк$/,' lines')
+    .replace(/\s+симв\.$/,' chars')
+    .replace(/\s+с$/,' s')
+    .replace(/ · на диске$/,' · on disk')
+    .replace(/^В журнале модели · /,'In model log · ')
+    .replace(/^До сжатия · архив · /,'Before compaction · archive · ')
+    .replace(/^Глобальный · /,'Global · ')
+    .replace(/^Глобальная · /,'Global · ')
+    .replace(/^Встроенный · /,'Built-in · ')
+    .replace(/^Встроенная · /,'Built-in · ')
+    .replace(/^Из проекта · /,'Project · ')
+    .replace(/ · Плагин /g,' · Plugin ')
+    .replace(/ · Проект · /g,' · Project · ')
+    .replace(/ · Общий ~\/\.agents/g,' · Shared ~/.agents')
+    .replace(/ · Встроен в Antigravity/g,' · Built into Antigravity')
+    .replace(/ · Встроен в Codex/g,' · Built into Codex')
+    .replace(/ · Системный Codex/g,' · System Codex')
+    .replace(/ · Глобальное \(ваше\)/g,' · Global (yours)')
+    .replace(/ · Ваш конфиг/g,' · Your config')
+}
+function trDock(raw){
+  if(!isEn())return raw
+  if(raw==='Свободно')return 'Free'
+  if(raw.startsWith('Рядом: '))return 'Docked: '+raw.slice(7)
+  return raw
+}
+function applyChromeLang(){
+  document.documentElement.lang=lang
+  const lb=$('#langBtn')
+  if(lb){lb.textContent=lang.toUpperCase();lb.title=isEn()?'Switch to Russian':'Переключить на английский'}
+  $('#dock').textContent=trDock(lastDockRaw)
+  $('#dock').title=L('Привязка к активному окну агента','Dock next to active agent window')
+  $('#pin').title=L('Поверх всех окон','Always on top')
+  $('#wide').title=L('Широкий / компактный режим','Wide / compact mode')
+  $('#mini').title=L('Свернуть в мини-индикатор','Collapse to mini bar')
+  $('#close').title=L('Закрыть','Close')
+  $('#reload').title=L('Обновить данные (F5)','Refresh (F5)')
+  $('#miniExpand').title=L('Раскрыть Prism','Expand Prism')
+  $('#resizeGrip').title=L('Изменить размер окна','Resize window')
+  $('#dlgCancel').textContent=L('Отмена','Cancel')
+  document.querySelectorAll('#miniBar .grip').forEach(el=>el.title=L('Перетащить','Drag'))
+  document.querySelectorAll('header .grip').forEach(el=>el.title=L('Перетащить окно','Drag window'))
+}
 
 let ICONS={}
 const KIND_ICON={
@@ -41,7 +150,8 @@ function renderTile(item,cls,icSize=16){
 const ORIGIN_KINDS=new Set(['plugin','skill','rule','mcp','hook'])
 function originBadge(x){
   if(!x?.origin||!ORIGIN_KINDS.has(x.kind))return ''
-  const lbl=x.originLabel||(x.origin==='project'?'Из проекта':x.origin==='builtin'?(x.kind==='rule'?'Встроенная':'Встроенный'):(x.kind==='rule'?'Глобальная':'Глобальный'))
+  const lbl=isEn()?(x.origin==='project'?'Project':x.origin==='builtin'?'Built-in':'Global')
+    :(x.originLabel||(x.origin==='project'?'Из проекта':x.origin==='builtin'?(x.kind==='rule'?'Встроенная':'Встроенный'):(x.kind==='rule'?'Глобальная':'Глобальный')))
   return `<span class="origin-tag origin-${esc(x.origin)}">${esc(lbl)}</span>`
 }
 
@@ -83,7 +193,7 @@ function toast(msg){
 function api(op,data={}){
   return new Promise((resolve,reject)=>{
     const id=++seq
-    const t=setTimeout(()=>{if(pending[id]){delete pending[id];reject(Error('Таймаут ответа от бэкенда'))}},25000)
+    const t=setTimeout(()=>{if(pending[id]){delete pending[id];reject(Error(L('Таймаут ответа от бэкенда','Backend response timeout')))}},25000)
     pending[id]={resolve:v=>{clearTimeout(t);resolve(v)},reject:e=>{clearTimeout(t);reject(e)}}
     chrome.webview.postMessage({seq:id,op,...data})
   })
@@ -93,9 +203,10 @@ window.onunhandledrejection=e=>toast(e.reason?.message||String(e.reason))
 chrome.webview.addEventListener('message',({data:m})=>{
   if(!m||typeof m!=='object')return
   if(m.hidden!==undefined){hostHidden=m.hidden;return}
-  if(m.backendExited){toast('Бэкенд Prism завершился. Перезапустите приложение.');return}
+  if(m.backendExited){toast(L('Бэкенд Prism завершился. Перезапустите приложение.','Prism backend exited. Please restart the app.'));return}
   if(m.dock!==undefined){
-    $('#dock').textContent=m.dock
+    lastDockRaw=m.dock
+    $('#dock').textContent=trDock(m.dock)
     followApp=m.dock!=='Свободно'
     $('#dock').classList.toggle('on',followApp)
     if(followApp&&m.activeApp&&m.activeApp!==app&&!dirty&&!overlay&&!$('#dlg').open)switchApp(m.activeApp)
@@ -129,6 +240,12 @@ for(const sel of ['header','.nav-bar','#miniBar']){
 }
 $('#dock').onclick=()=>host('dock')
 $('#miniExpand').onclick=()=>host('unfold')
+$('#langBtn').onclick=()=>{
+  lang=lang==='ru'?'en':'ru'
+  applyChromeLang()
+  draw(true)
+  api('set_lang',{lang}).catch(()=>{})
+}
 $('#appTabs').addEventListener('click',e=>{
   const b=e.target.closest('[data-app]')
   if(b&&b.dataset.app!==app)switchApp(b.dataset.app)
@@ -140,7 +257,7 @@ $('#navSeg').addEventListener('click',async e=>{
   overlay=null;editState=null;tab=b.dataset.nav;draw()
 })
 
-function askDialog({title,note='',diff='',inputVal=null,okText='Сохранить'}){
+function askDialog({title,note='',diff='',inputVal=null,okText=L('Сохранить','Save')}){
   const d=$('#dlg')
   if(d.open)d.close('')
   $('#dlgTitle').textContent=title
@@ -157,7 +274,7 @@ function askDialog({title,note='',diff='',inputVal=null,okText='Сохранит
 
 async function guardDirty(){
   if(!dirty)return true
-  const discard=await askDialog({title:'Отменить несохранённые правки?',note:editState?.path||'',okText:'Отменить'})
+  const discard=await askDialog({title:L('Отменить несохранённые правки?','Discard unsaved changes?'),note:editState?.path||'',okText:L('Отменить','Discard')})
   if(!discard)return false
   dirty=false;host('clean');return true
 }
@@ -171,15 +288,15 @@ function renderHeader(){
   const invTotal=rep?Object.values(rep.inv).reduce((s,v)=>s+v.length,0):0
   const sessCnt=sessions.filter(s=>s.app===app).length
   const navs=[
-    ['chat','message-square','Лента чата',rep?.messages?.filter(x=>x.text).length||''],
-    ['connected','layers','Подключено',invTotal||''],
-    ['sessions','folder-open','Чаты',sessCnt||'']
+    ['chat','message-square',L('Лента чата','Timeline'),rep?.messages?.filter(x=>x.text).length||''],
+    ['connected','layers',L('Подключено','Connected'),invTotal||''],
+    ['sessions','folder-open',L('Чаты','Chats'),sessCnt||'']
   ]
   setIfChanged($('#navSeg'),navs.map(([id,ico,lbl,cnt])=>`<button class="seg-btn ${tab===id&&!overlay?'active':''}" data-nav="${id}">
     ${ic(ico,14)}<span>${lbl}</span>${cnt!==''?`<span class="seg-cnt">${cnt}</span>`:''}
   </button>`).join(''))
 
-  $('#cwdFoot').textContent=rep?.cwd?rep.cwd:`${app} · глобальная конфигурация`
+  $('#cwdFoot').textContent=rep?.cwd?rep.cwd:`${app} · ${L('глобальная конфигурация','global configuration')}`
   $('#miniDot').className='dot '+(running[app]?'live':'')
   $('#miniApp').textContent=app
   const pct=rep?.ctx?.pct
@@ -192,7 +309,7 @@ function quotaPills(quotas){
   for(const q of Object.values(quotas||{})){
     if(!q||!q.resets_at||q.resets_at*1000<Date.now()||!Number.isFinite(q.used_percent))continue
     const left=Math.max(0,Math.round(100-q.used_percent))
-    const lbl=q.window_minutes===300?'Квота 5ч':q.window_minutes===10080?'Неделя':'Квота'
+    const lbl=q.window_minutes===300?L('Квота 5ч','5h quota'):q.window_minutes===10080?L('Неделя','Weekly'):L('Квота','Quota')
     out.push(`<span class="meta-pill">${ic('clock',12)}${lbl}: <b>${left}%</b></span>`)
   }
   return out.join('')
@@ -202,11 +319,11 @@ function renderSessionBanner(){
   const s=rep.session||{},cnt=rep.messages?.filter(m=>m.text).length||0
   return `<div class="sess-banner">
     <div class="sess-info">
-      <div class="sess-kicker">${ic(APP_ICON[app],11)} Выбранный чат · ${esc(app)} ${s.time?'· '+relTime(s.time):cnt?`· ${cnt} сообщ.`:''}</div>
-      <div class="sess-name">${esc(s.title||'Без активного чата')}</div>
-      <div class="sess-path">${ic('folder-open',12)}<span class="cut">${esc(rep.cwd||'Без папки проекта')}</span></div>
+      <div class="sess-kicker">${ic(APP_ICON[app],11)} ${L('Выбранный чат','Selected chat')} · ${esc(app)} ${s.time?'· '+relTime(s.time):cnt?`· ${cnt} ${L('сообщ.','msgs')}`:''}</div>
+      <div class="sess-name">${esc(trText(s.title)||L('Без активного чата','No active chat'))}</div>
+      <div class="sess-path">${ic('folder-open',12)}<span class="cut">${esc(rep.cwd||L('Без папки проекта','No project folder'))}</span></div>
     </div>
-    <button class="sess-switch" data-jump-sess="1">Сменить ${ic('chevron-down',13)}</button>
+    <button class="sess-switch" data-jump-sess="1">${L('Сменить','Switch')} ${ic('chevron-down',13)}</button>
   </div>`
 }
 
@@ -234,7 +351,7 @@ function renderContextHero(){
 
   return `<div class="ctx-hero full">
     <div class="ctx-top">
-      <div class="ring-box" title="Синий — оценка объёма известных инструкций, бирюзовый — диалог и результаты вызовов. Пропорции приблизительны.">
+      <div class="ring-box" title="${L('Синий — оценка объёма известных инструкций, бирюзовый — диалог и результаты вызовов. Пропорции приблизительны.','Blue — estimated base instructions; green — dialogue and tool outputs. Proportions are approximate.')}">
         <svg viewBox="0 0 96 96">
           <circle cx="48" cy="48" r="${R}" fill="none" stroke="#e2e8f6" stroke-width="8"/>
           ${base>0?`<circle cx="48" cy="48" r="${R}" fill="none" stroke="#2563eb" stroke-width="8" stroke-linecap="round"
@@ -244,48 +361,48 @@ function renderContextHero(){
         </svg>
         <div class="ring-center">
           <span class="ring-pct ${pctCls}">${pctText}</span>
-          <span class="ring-lbl">${c.pct!=null?'занято':'нет замера'}</span>
+          <span class="ring-lbl">${c.pct!=null?L('занято','used'):L('нет замера','no data')}</span>
         </div>
       </div>
       <div class="ctx-summary">
         <div class="ctx-title-row">
-          <div class="ctx-total" title="${esc(c.limitSource||'')}">${c.used!=null?num(used):'—'} <span>из ${c.guess?'≈':''}${num(limit)} токенов</span></div>
-          ${c.model?`<button class="pill-btn" data-act="limit">Лимит</button>`:''}
+          <div class="ctx-total" title="${esc(trText(c.limitSource||''))}">${c.used!=null?num(used):'—'} <span>${L('из','of')} ${c.guess?'≈':''}${num(limit)} ${L('токенов','tokens')}</span></div>
+          ${c.model?`<button class="pill-btn" data-act="limit">${L('Лимит','Limit')}</button>`:''}
         </div>
         <div class="ctx-bar-wrap">
           <div class="ctx-bar">
             <div class="ctx-seg-base" style="width:${(baseFrac*100).toFixed(1)}%"></div>
             <div class="ctx-seg-chat ${pct>=85?'bad':pct>=60?'warn':''}" style="width:${(chatFrac*100).toFixed(1)}%"></div>
           </div>
-          <div class="ctx-note">${c.used!=null?'По данным последнего запроса':'В журнале нет актуального замера'}</div>
+          <div class="ctx-note">${c.used!=null?L('По данным последнего запроса','Based on last reported request'):L('В журнале нет актуального замера','No recent usage sample in log')}</div>
         </div>
       </div>
     </div>
     <div class="ctx-grid">
-      <div class="ctx-cell" title="Оценка базовых инструкций, навыков и схем инструментов в контексте.">
-        <div class="ctx-cell-lbl"><i class="sw" style="background:#2563eb"></i>Инструкции</div>
+      <div class="ctx-cell" title="${L('Оценка базовых инструкций, навыков и схем инструментов в контексте.','Estimated base instructions, skills catalog, and tool schemas in context.')}">
+        <div class="ctx-cell-lbl"><i class="sw" style="background:#2563eb"></i>${L('Инструкции','Instructions')}</div>
         <div class="ctx-cell-val">${base?'≈'+shortTok(base):'—'}</div>
-        <div class="ctx-cell-sub">${base?basePct+'% · база':'нет оценки'}</div>
+        <div class="ctx-cell-sub">${base?basePct+'% · '+L('база','base'):L('нет оценки','no estimate')}</div>
       </div>
-      <div class="ctx-cell" title="Диалог, файлы и результаты вызовов (вход за вычетом базовых инструкций).">
-        <div class="ctx-cell-lbl"><i class="sw" style="background:${chatStroke}"></i>Диалог и файлы</div>
+      <div class="ctx-cell" title="${L('Диалог, файлы и результаты вызовов (вход за вычетом базовых инструкций).','Dialogue, files, and tool outputs (input minus base instructions).')}">
+        <div class="ctx-cell-lbl"><i class="sw" style="background:${chatStroke}"></i>${L('Диалог и файлы','Chat & files')}</div>
         <div class="ctx-cell-val">${c.used!=null?(base?'≈':'')+shortTok(chatTok):'—'}</div>
-        <div class="ctx-cell-sub">${c.used!=null?chatPct+'% · история':'нет замера'}</div>
+        <div class="ctx-cell-sub">${c.used!=null?chatPct+'% · '+L('история','history'):L('нет замера','no data')}</div>
       </div>
-      <div class="ctx-cell" title="Остаток до лимита контекстного окна.">
-        <div class="ctx-cell-lbl"><i class="sw" style="background:#cbd5e1"></i>Свободно</div>
+      <div class="ctx-cell" title="${L('Остаток до лимита контекстного окна.','Remaining headroom before context limit.')}">
+        <div class="ctx-cell-lbl"><i class="sw" style="background:#cbd5e1"></i>${L('Свободно','Free')}</div>
         <div class="ctx-cell-val">${c.pct!=null?(c.guess?'≈':'')+shortTok(freeTok):'—'}</div>
-        <div class="ctx-cell-sub">${c.pct!=null?freePct+'% до лимита':'нет замера'}</div>
+        <div class="ctx-cell-sub">${c.pct!=null?freePct+'% '+L('до лимита','remaining'):L('нет замера','no data')}</div>
       </div>
-      <div class="ctx-cell" title="Доля входных токенов из кэша. Они входят в общий объём.">
-        <div class="ctx-cell-lbl">${ic('database',12)} Из кэша</div>
+      <div class="ctx-cell" title="${L('Доля входных токенов из кэша. Они входят в общий объём.','Share of input tokens served from cache (included in total input).')}">
+        <div class="ctx-cell-lbl">${ic('database',12)} ${L('Из кэша','Cached')}</div>
         <div class="ctx-cell-val">${cachePct!=null?cachePct+'%':'—'}</div>
-        <div class="ctx-cell-sub">${c.cached?shortTok(c.cached)+' из кэша':'нет замера'}</div>
+        <div class="ctx-cell-sub">${c.cached?shortTok(c.cached)+' '+L('из кэша','cached'):L('нет замера','no data')}</div>
       </div>
     </div>
     <div class="ctx-tags">
       ${c.model?`<span class="meta-pill">${ic(APP_ICON[app],12)}<b>${esc(c.model)}</b></span>`:''}
-      ${rep.compactions?`<span class="meta-pill" style="color:var(--amber);border-color:#fde2bf">${ic('archive',12)}Сжатий: <b>${rep.compactions}</b></span>`:''}
+      ${rep.compactions?`<span class="meta-pill" style="color:var(--amber);border-color:#fde2bf">${ic('archive',12)}${L('Сжатий','Compactions')}: <b>${rep.compactions}</b></span>`:''}
       ${quotaPills(c.quotas)}
     </div>
   </div>`
@@ -293,22 +410,22 @@ function renderContextHero(){
 
 function renderSessionInstructions(){
   const insts=rep.instructions||[]
-  if(!insts.length)return '<div class="ctx-note">Журнал не раскрывает начальный набор инструкций. Файлы на диске доступны во вкладке «Подключено».</div>'
+  if(!insts.length)return `<div class="ctx-note">${L('Журнал не раскрывает начальный набор инструкций. Файлы на диске доступны во вкладке «Подключено».','The log does not expose initial instructions. Files on disk are available in Connected.')}</div>`
   const instTok=insts.filter(x=>!x.historical).reduce((s,x)=>s+(x.tokens||0),0)
   const placed=new Set()
   const take=fn=>insts.filter((x,i)=>{if(placed.has(i)||!fn(x))return false;placed.add(i);return true})
   const buckets=[
-    ['Глобальные инструкции',take(x=>x.kind==='rule'&&x.ruleScope==='global')],
-    ['Инструкции проекта',take(x=>x.kind==='rule'&&x.ruleScope==='project')],
-    ['Правила плагинов',take(x=>x.kind==='rule'&&x.ruleScope==='plugin')],
-    ['Навыки и MCP',take(x=>['catalog','schema','skill','mcp'].includes(x.kind))],
-    ['Хуки',take(x=>x.kind==='hook')],
-    ['Системный контекст харнесса',take(()=>true)]
+    [L('Глобальные инструкции','Global instructions'),take(x=>x.kind==='rule'&&x.ruleScope==='global')],
+    [L('Инструкции проекта','Project instructions'),take(x=>x.kind==='rule'&&x.ruleScope==='project')],
+    [L('Правила плагинов','Plugin rules'),take(x=>x.kind==='rule'&&x.ruleScope==='plugin')],
+    [L('Навыки и MCP','Skills & MCP'),take(x=>['catalog','schema','skill','mcp'].includes(x.kind))],
+    [L('Хуки','Hooks'),take(x=>x.kind==='hook')],
+    [L('Системный контекст харнесса','Harness system context'),take(()=>true)]
   ].filter(([,arr])=>arr.length)
 
   return `<div class="inst-card">
     <button class="inst-head" data-toggle-inst="1">
-      <span class="row">${ic('book-open-text',16)}<span>Инструкции и контекст этой сессии</span><span style="font-weight:400;color:var(--sub);font-size:12px">(${insts.length}${instTok?' · ≈'+shortTok(instTok)+' ток.':''})</span></span>
+      <span class="row">${ic('book-open-text',16)}<span>${L('Инструкции и контекст этой сессии','Session instructions & context')}</span><span style="font-weight:400;color:var(--sub);font-size:12px">(${insts.length}${instTok?` · ≈${shortTok(instTok)} ${L('ток.','tok.')}`:''})</span></span>
       ${ic(instOpen?'chevron-up':'chevron-down',15)}
     </button>
     ${instOpen?`<div class="inst-body">${buckets.map(([lbl,arr])=>`<div class="inst-subgrp">
@@ -317,10 +434,10 @@ function renderSessionInstructions(){
         const idx=insts.indexOf(x)
         return `<button class="tool-row" data-inst="${idx}">
           ${renderTile(x,'tool-ic',15)}
-          <div class="tool-main"><span class="tool-name-row"><span class="tool-name cut">${esc(x.name)}</span>${originBadge(x)}</span><span class="tool-sub cut">${esc(x.sub)}</span></div>
+          <div class="tool-main"><span class="tool-name-row"><span class="tool-name cut">${esc(trText(x.name))}</span>${originBadge(x)}</span><span class="tool-sub cut">${esc(trText(x.sub))}</span></div>
           <div class="row" style="gap:6px;flex:none">
-            ${x.fileKey?`<span title="Можно открыть и изменить файл" style="color:var(--blue)">${ic('pencil',13)}</span>`:''}
-            <span class="tok-pill ${x.tokens>=3000?'hi':!x.tokens?'zero':''}">${x.tokens?`≈${num(x.tokens)} ток.`:'—'}</span>
+            ${x.fileKey?`<span title="${L('Можно открыть и изменить файл','View or edit file on disk')}" style="color:var(--blue)">${ic('pencil',13)}</span>`:''}
+            <span class="tok-pill ${x.tokens>=3000?'hi':!x.tokens?'zero':''}">${x.tokens?`≈${num(x.tokens)} ${L('ток.','tok.')}`:'—'}</span>
           </div>
         </button>`
       }).join('')}
@@ -382,11 +499,11 @@ function findStep(delta){
   if($('#findCount'))$('#findCount').textContent=hits.length?`${hitIndex+1} / ${hits.length}`:'0'
 }
 const groupInfo={
-  skill:['Навыки','sparkles'],rule:['Инструкции','book-marked'],mcp:['MCP','plug'],
-  file_read:['Чтение','scan-text'],file_edit:['Правки','file-diff'],cmd:['Команды','terminal'],
-  search:['Поиск','text-search'],agent:['Субагенты','bot-message-square'],hook:['Хуки','webhook'],
-  plan:['План','list-checks'],compact:['Сжатие','archive'],other:['Прочее','workflow'],
-  errors:['Ошибки','circle-alert']
+  skill:['Навыки','Skills','sparkles'],rule:['Инструкции','Rules','book-marked'],mcp:['MCP','MCP','plug'],
+  file_read:['Чтение','Reads','scan-text'],file_edit:['Правки','Edits','file-diff'],cmd:['Команды','Commands','terminal'],
+  search:['Поиск','Search','text-search'],agent:['Субагенты','Subagents','bot-message-square'],hook:['Хуки','Hooks','webhook'],
+  plan:['План','Plan','list-checks'],compact:['Сжатие','Compaction','archive'],other:['Прочее','Other','workflow'],
+  errors:['Ошибки','Errors','circle-alert']
 }
 function groupOf(c){
   if(['system','developer','environment','memory','catalog','schema'].includes(c.kind))return 'rule'
@@ -394,63 +511,65 @@ function groupOf(c){
   return groupInfo[c.kind]?c.kind:'other'
 }
 function eventStatus(c){
-  if(!c.ok)return ['Ошибка','failed','circle-alert']
+  if(!c.ok)return [L('Ошибка','Error'),'failed','circle-alert']
   if(c.event){
-    if(c.kind==='skill')return ['В сообщении','recorded','notebook-text']
-    return ['Событие','recorded','clock']
+    if(c.kind==='skill')return [L('В сообщении','In message'),'recorded','notebook-text']
+    return [L('Событие','Event'),'recorded','clock']
   }
-  if(c.returnedSkills?.length)return [c.skills?.length>c.returnedSkills.length?'Часть навыков':'Текст получен','received','circle-check']
-  if(c.received===false)return ['Без вывода','recorded','circle-dashed']
-  if(c.received)return ['Есть ответ','received','arrow-down']
-  return ['Запрос','recorded','circle-dashed']
+  if(c.returnedSkills?.length)return [c.skills?.length>c.returnedSkills.length?L('Часть навыков','Partial skills'):L('Текст получен','Text loaded'),'received','circle-check']
+  if(c.received===false)return [L('Без вывода','Empty'),'recorded','circle-dashed']
+  if(c.received)return [L('Есть ответ','Output'),'received','arrow-down']
+  return [L('Запрос','Request'),'recorded','circle-dashed']
 }
 function eventSubtitle(c){
   const facts=c.facts||{}
-  if(c.event)return c.sub
-  if(c.kind==='skill')return c.tool==='Skill'?'Навык · вызов':'Навык · чтение SKILL.md'
-  if(c.kind==='mcp')return 'MCP · '+(facts['Запрос']||c.description||'Вызов инструмента')
-  if(c.kind==='rule')return 'Чтение инструкции'
-  if(c.kind==='cmd')return facts['Отчёт тестов']||facts['Действие']||'Команда терминала'
-  if(c.kind==='file_read')return facts['Запрошено']||(facts['Пути в запросе']?'Чтение нескольких файлов':'Чтение файла')
-  if(c.kind==='file_edit')return facts['В запросе']?'Патч · '+facts['В запросе']:'Запрос на изменение файла'
-  return c.sub.split(' · ').filter(t=>!['есть вывод по порядку','есть результат','вызов в журнале','пустой результат','ошибка'].includes(t)).join(' · ')
+  if(c.event)return trText(c.sub)
+  if(c.kind==='skill')return c.tool==='Skill'?L('Навык · вызов','Skill · invoked'):L('Навык · чтение SKILL.md','Skill · SKILL.md read')
+  if(c.kind==='mcp')return 'MCP · '+(facts['Запрос']||(isEn()?c.descriptionEn:c.description)||L('Вызов инструмента','Tool call'))
+  if(c.kind==='rule')return L('Чтение инструкции','Read instruction file')
+  if(c.kind==='cmd')return trText(facts['Отчёт тестов']||facts['Действие']||L('Команда терминала','Terminal command'))
+  if(c.kind==='file_read')return trText(facts['Запрошено']||(facts['Пути в запросе']?L('Чтение нескольких файлов','Read multiple files'):L('Чтение файла','Read file')))
+  if(c.kind==='file_edit')return facts['В запросе']?L('Патч · ','Patch · ')+trText(facts['В запросе']):L('Запрос на изменение файла','File edit request')
+  return trText(c.sub.split(' · ').filter(t=>!['есть вывод по порядку','есть результат','вызов в журнале','пустой результат','ошибка'].includes(t)).join(' · '))
 }
 function eventDetails(c,id){
-  const facts={...c.facts}
-  if(c.description)facts['Назначение']=c.description
-  if(c.filePath)facts['Файл']=c.filePath
-  if(c.returnedSkills?.length)facts['Текст навыка']=c.returnedSkills.join(', ')
-  if(c.event&&!facts['Событие'])facts['Источник']=c.sub
-  if(c.event&&['skill','rule','hook'].includes(c.kind)&&c.detail&&!facts['Событие'])facts['Фрагмент']=c.detail.slice(0,240)+(c.detail.length>240?'…':'')
-  if(c.tool&&c.kind!=='mcp')facts[c.event?'Тип события':'Инструмент']=c.tool
-  if(c.kind==='mcp'&&c.tool?.startsWith('exec · '))facts['Обвязка']='exec'
-  if(!c.event&&!('received' in c)&&!facts['Состояние'])facts['Результат']='Нет связанного ответа в журнале'
-  if(c.ordered)facts['Связь']='По порядку событий, без ID вызова'
-  if(c.tokens)facts['Оценка']=`≈${num(c.tokens)} ток. · ${c.estimate==='delta'?'по приросту контекста':'по длине записи'}`
-  if(c.time&&relTime(c.time))facts['Время']=relTime(c.time)
+  const facts={}
+  for(const [k,v] of Object.entries(c.facts||{}))facts[isEn()?(FACT_KEY_EN[k]||k):k]=isEn()?trText(v):v
+  const desc=isEn()?(c.descriptionEn||c.description):c.description
+  if(desc)facts[L('Назначение','Purpose')]=desc
+  if(c.filePath)facts[L('Файл','File')]=c.filePath
+  if(c.returnedSkills?.length)facts[L('Текст навыка','Skill text')]=c.returnedSkills.join(', ')
+  if(c.event&&!c.facts?.['Событие'])facts[L('Источник','Source')]=trText(c.sub)
+  if(c.event&&['skill','rule','hook'].includes(c.kind)&&c.detail&&!c.facts?.['Событие'])facts[L('Фрагмент','Snippet')]=c.detail.slice(0,240)+(c.detail.length>240?'…':'')
+  if(c.tool&&c.kind!=='mcp')facts[c.event?L('Тип события','Event type'):L('Инструмент','Tool')]=c.tool
+  if(c.kind==='mcp'&&c.tool?.startsWith('exec · '))facts[L('Обвязка','Wrapper')]='exec'
+  if(!c.event&&!('received' in c)&&!c.facts?.['Состояние'])facts[L('Результат','Result')]=L('Нет связанного ответа в журнале','No matching output in log')
+  if(c.ordered)facts[L('Связь','Matching')]=L('По порядку событий, без ID вызова','Matched by order, no call ID')
+  if(c.tokens)facts[L('Оценка','Estimate')]=`≈${num(c.tokens)} ${L('ток.','tok.')} · ${c.estimate==='delta'?L('по приросту контекста','from context growth'):L('по длине записи','from logged length')}`
+  if(c.time&&relTime(c.time))facts[L('Время','Time')]=relTime(c.time)
   const raw=rawCalls.has(id)
-  const label=c.event?'Запись журнала':'Вызов и результат'
-  const diff=c.diff?`<details class="patch"><summary>${ic('file-diff',14)} Предложенные изменения</summary><pre>${c.diff.split('\n').map(l=>`<span class="${l.startsWith('+')?'added':l.startsWith('-')?'removed':''}">${esc(l)}</span>`).join('\n')}</pre></details>`:''
+  const label=c.event?L('Запись журнала','Log entry'):L('Вызов и результат','Call & output')
+  const diff=c.diff?`<details class="patch"><summary>${ic('file-diff',14)} ${L('Предложенные изменения','Proposed changes')}</summary><pre>${c.diff.split('\n').map(l=>`<span class="${l.startsWith('+')?'added':l.startsWith('-')?'removed':''}">${esc(l)}</span>`).join('\n')}</pre></details>`:''
   return `<div class="evidence" id="detail-${id}">
     <dl>${Object.entries(facts).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
     ${diff}
     <div class="evidence-actions">
       <button data-raw="${id}" aria-expanded="${raw}">${ic('braces',14)} ${label} ${ic(raw?'chevron-up':'chevron-down',13)}</button>
-      ${c.fileKey?`<button data-open-file="${id}">${ic('file-search',14)} Файл на диске ${ic('arrow-up-right',13)}</button>`:''}
+      ${c.fileKey?`<button data-open-file="${id}">${ic('file-search',14)} ${L('Файл на диске','File on disk')} ${ic('arrow-up-right',13)}</button>`:''}
     </div>
-    ${raw?`<pre class="journal">${esc(c.detail||'Нет текста в журнале')}</pre>`:''}
+    ${raw?`<pre class="journal">${esc(c.detail||L('Нет текста в журнале','No log text'))}</pre>`:''}
   </div>`
 }
 const GROUP_ORDER=['errors','skill','rule','hook','mcp','file_read','file_edit','cmd','search','plan','agent','compact','other']
 function eventCard(c,id){
   const open=openCalls.has(id)
   const [status,tone,icon]=eventStatus(c)
-  const tokHtml=c.tokens?`<span class="tok-pill ${c.tokens>=3000?'hi':''}" title="${esc(c.hint||'')}">≈${shortTok(c.tokens)}</span>`:''
+  const tokHtml=c.tokens?`<span class="tok-pill ${c.tokens>=3000?'hi':''}" title="${esc(c.estimate==='delta'?L('Оценка по приросту контекста','Estimated from context growth'):L('Оценка по длине записи','Estimated from logged length'))}">≈${shortTok(c.tokens)}</span>`:''
   return `<article class="event-card ${open?'expanded':''} ${tone}" data-event="${esc(c.kind)}">
-    <button class="tool-row" data-call="${id}" aria-expanded="${open}" title="${esc(c.hint||c.sub)}">
+    <button class="tool-row" data-call="${id}" aria-expanded="${open}" title="${esc(isEn()?eventSubtitle(c):(c.hint||c.sub))}">
       ${renderTile(c,'tool-ic',17)}
       <span class="tool-main">
-        <span class="tool-name-row"><span class="tool-name cut">${esc(c.name)}</span>${originBadge(c)}</span>
+        <span class="tool-name-row"><span class="tool-name cut">${esc(trText(c.name))}</span>${originBadge(c)}</span>
         <span class="tool-sub cut">${esc(eventSubtitle(c))}</span>
       </span>
       <span class="event-right">${tokHtml}<span class="event-state">${ic(icon,13)}<span>${status}</span></span>${ic(open?'chevron-up':'chevron-down',14)}</span>
@@ -458,7 +577,8 @@ function eventCard(c,id){
     ${open?eventDetails(c,id):''}
   </article>`
 }
-function plural(n,one,few,many){
+function plural(n,one,few,many,enOne,enMany){
+  if(isEn())return n+' '+(n===1?enOne:enMany)
   return n+' '+(n%100>=11&&n%100<=14?many:n%10===1?one:n%10>=2&&n%10<=4?few:many)
 }
 function messageSummary(calls,mi,mk,folded,tokens,shown){
@@ -466,7 +586,7 @@ function messageSummary(calls,mi,mk,folded,tokens,shown){
   if(filtered)tokens=shown.reduce((sum,[c])=>sum+(c.event?0:c.tokens||0),0)
   const total=calls.filter(c=>!c.event).length
   const events=calls.length-total
-  const label=[total&&plural(total,'вызов','вызова','вызовов'),events&&plural(events,'событие','события','событий')].filter(Boolean).join(' и ')
+  const label=[total&&plural(total,'вызов','вызова','вызовов','call','calls'),events&&plural(events,'событие','события','событий','event','events')].filter(Boolean).join(L(' и ',' and '))
   const counts={}
   for(const c of calls){
     const group=groupOf(c)
@@ -476,16 +596,17 @@ function messageSummary(calls,mi,mk,folded,tokens,shown){
   const active=msgFilter[mk]||'all'
   const groups=Object.keys(counts).sort((a,b)=>GROUP_ORDER.indexOf(a)-GROUP_ORDER.indexOf(b))
   const chipsHtml=groups.length>1?`<div class="chips msg-chips">
-    <button class="chip ${active==='all'?'active':''}" data-mfilter="${mi}:all">Все (${calls.length})</button>
+    <button class="chip ${active==='all'?'active':''}" data-mfilter="${mi}:all">${L('Все','All')} (${calls.length})</button>
     ${groups.map(group=>{
-      const [lbl,icon]=groupInfo[group]
-      return `<button class="chip ${active===group?'active':''} ${group==='errors'?'problem':''}" data-mfilter="${mi}:${group}" title="Фильтр · ${lbl}">${ic(icon,12)}${lbl} (${counts[group]})</button>`
+      const [ruLbl,enLbl,icon]=groupInfo[group]
+      const lbl=isEn()?enLbl:ruLbl
+      return `<button class="chip ${active===group?'active':''} ${group==='errors'?'problem':''}" data-mfilter="${mi}:${group}" title="${L('Фильтр','Filter')} · ${lbl}">${ic(icon,12)}${lbl} (${counts[group]})</button>`
     }).join('')}
   </div>`:''
   return `<div class="summary-head">
     <button class="tools-toggle" data-fold-msg="${mi}" aria-expanded="${!folded}">
-      ${ic(folded?'chevron-right':'chevron-down',14)} ${filtered?`Показано ${shown.length} из ${calls.length}`:label}
-      ${tokens?`<span title="Сумма оценок показанных вызовов, без служебных событий">≈${num(tokens)} ток.</span>`:''}
+      ${ic(folded?'chevron-right':'chevron-down',14)} ${filtered?L(`Показано ${shown.length} из ${calls.length}`,`Showing ${shown.length} of ${calls.length}`):label}
+      ${tokens?`<span title="${L('Сумма оценок показанных вызовов, без служебных событий','Sum of shown call estimates, excluding system events')}">≈${num(tokens)} ${L('ток.','tok.')}</span>`:''}
     </button>
     ${folded?'':chipsHtml}
   </div>`
@@ -496,8 +617,8 @@ function renderChat(){
   const allFolded=msgs.length>0&&msgs.every((m,i)=>collapsedTools.has(msgKey(m,i)))
   const feedHtml=msgs.length?`
     <div class="feed-bar">
-      <span class="feed-title">${ic('layers',16)} Ход работы</span>
-      <button class="btn-soft" data-fold-all="${allFolded?'0':'1'}">${ic(allFolded?'chevrons-up-down':'chevrons-down-up',13)} ${allFolded?'Развернуть все':'Свернуть все'}</button>
+      <span class="feed-title">${ic('layers',16)} ${L('Ход работы','Timeline')}</span>
+      <button class="btn-soft" data-fold-all="${allFolded?'0':'1'}">${ic(allFolded?'chevrons-up-down':'chevrons-down-up',13)} ${allFolded?L('Развернуть все','Expand all'):L('Свернуть все','Collapse all')}</button>
     </div>
     <div class="chat-feed">${msgs.map((m,mi)=>{
       const mk=msgKey(m,mi)
@@ -512,22 +633,22 @@ function renderChat(){
       return `<div class="msg-group" data-msg="${mi}">
         ${mText?`<div class="user-bubble">
           <div class="user-meta">
-            <span class="row" style="gap:5px;font-weight:600;color:var(--ink)">${ic('user',13)} Вы</span>
-            <span>${relTime(m.time)}${m.ctxAfter?` · контекст ${shortTok(m.ctxAfter)}`:''}</span>
+            <span class="row" style="gap:5px;font-weight:600;color:var(--ink)">${ic('user',13)} ${L('Вы','You')}</span>
+            <span>${relTime(m.time)}${m.ctxAfter?` · ${L('контекст','context')} ${shortTok(m.ctxAfter)}`:''}</span>
           </div>
           <div class="user-text ${long&&!exp?'clamped':''}">${esc(mText)}</div>
-          ${long?`<button class="expand-txt" data-exp-msg="${mi}">${exp?'Свернуть текст':'Показать полностью'}</button>`:''}
+          ${long?`<button class="expand-txt" data-exp-msg="${mi}">${exp?L('Свернуть текст','Show less'):L('Показать полностью','Show full message')}</button>`:''}
         </div>`:''}
-        ${!mText?'<div class="ctx-note">До первого сообщения</div>':''}
+        ${!mText?`<div class="ctx-note">${L('До первого сообщения','Before first message')}</div>`:''}
         <div class="tools-wrap">
-          ${mCalls.length?messageSummary(mCalls,mi,mk,folded,m.toolsTokens,calls):'<span class="ctx-note">Вызовов в журнале пока нет</span>'}
+          ${mCalls.length?messageSummary(mCalls,mi,mk,folded,m.toolsTokens,calls):`<span class="ctx-note">${L('Вызовов в журнале пока нет','No tool calls recorded yet')}</span>`}
           ${folded?'':calls.map(([c,ci])=>eventCard(c,mi+':'+ci)).join('')}
         </div>
       </div>`
     }).join('')}</div>`
-  :`<div class="empty">В этой сессии пока нет сообщений пользователя. Выберите другой чат на вкладке «Чаты».</div>`
+  :`<div class="empty">${L('В этой сессии пока нет сообщений пользователя. Выберите другой чат на вкладке «Чаты».','No user messages in this session yet. Pick another conversation in Chats.')}</div>`
 
-  const search=findOpen?`<div class="feed-find"><input id="feedFind" aria-label="Поиск по ленте" placeholder="Сообщение, команда, путь или результат" value="${esc(findText)}"><span id="findCount"></span><button data-step="-1" title="Назад">${ic('arrow-up',14)}</button><button data-step="1" title="Далее">${ic('arrow-down',14)}</button><button data-endfind="1" title="Закрыть">${ic('x',14)}</button></div>`:''
+  const search=findOpen?`<div class="feed-find"><input id="feedFind" aria-label="${L('Поиск по ленте','Search timeline')}" placeholder="${L('Сообщение, команда, путь или результат','Message, command, path, or output')}" value="${esc(findText)}"><span id="findCount"></span><button data-step="-1" title="${L('Назад','Previous')}">${ic('arrow-up',14)}</button><button data-step="1" title="${L('Далее','Next')}">${ic('arrow-down',14)}</button><button data-endfind="1" title="${L('Закрыть','Close')}">${ic('x',14)}</button></div>`:''
   return search+renderSessionBanner()+renderContextHero()+renderSessionInstructions()+feedHtml
 }
 
@@ -537,13 +658,13 @@ function connectedData(){
   const rPlugin=rep.inv.rules.filter(r=>r.ruleScope==='plugin')
   const rOther=rep.inv.rules.filter(r=>!['global','project','plugin'].includes(r.ruleScope||'global'))
   return [
-    ['plugins','Плагины','Готовые пакеты расширений: один плагин может сразу добавлять навыки, правила, хуки и MCP-серверы.',rep.inv.plugins,'plugins'],
-    ['skills','Навыки (SKILL.md)','Отдельные сценарии в файлах SKILL.md под конкретные задачи — бывают встроенными, глобальными, из проекта или внутри плагина.',rep.inv.skills,'skills'],
-    ['mcp','MCP-серверы','Внешние и встроенные серверы, которые дают модели инструменты (API, документацию, базы, браузер).',rep.inv.mcp,'mcp'],
-    ['rules_global','Глобальные инструкции','Ваши общие файлы правил (AGENTS.md, GEMINI.md, CLAUDE.md) — действуют во всех проектах.',rGlobal,'rules'],
-    ['rules_project','Инструкции проекта','Файлы правил внутри папки открытого проекта — действуют только в этом проекте.',rProject,'rules'],
-    ['rules_plugin','Правила плагинов','Дополнительные правила поведения, подключённые вместе с плагинами.',[...rPlugin,...rOther],'rules'],
-    ['hooks','Хуки','Скрипты-перехватчики, которые срабатывают автоматически на событиях агента.',rep.inv.hooks,'hooks']
+    ['plugins',L('Плагины','Plugins'),L('Готовые пакеты расширений: один плагин может сразу добавлять навыки, правила, хуки и MCP-серверы.','Extension packages bundling skills, rules, hooks, and MCP servers.'),rep.inv.plugins,'plugins'],
+    ['skills',L('Навыки (SKILL.md)','Skills (SKILL.md)'),L('Отдельные сценарии в файлах SKILL.md под конкретные задачи — бывают встроенными, глобальными, из проекта или внутри плагина.','Task-specific SKILL.md playbooks — built-in, global, project-level, or bundled in a plugin.'),rep.inv.skills,'skills'],
+    ['mcp',L('MCP-серверы','MCP Servers'),L('Внешние и встроенные серверы, которые дают модели инструменты (API, документацию, базы, браузер).','External and built-in servers exposing tools to the model (APIs, docs, databases, browser).'),rep.inv.mcp,'mcp'],
+    ['rules_global',L('Глобальные инструкции','Global instructions'),L('Ваши общие файлы правил (AGENTS.md, GEMINI.md, CLAUDE.md) — действуют во всех проектах.','Shared rules files (AGENTS.md, GEMINI.md, CLAUDE.md) applied across projects.'),rGlobal,'rules'],
+    ['rules_project',L('Инструкции проекта','Project instructions'),L('Файлы правил внутри папки открытого проекта — действуют только в этом проекте.','Rules files found inside the active project directory.'),rProject,'rules'],
+    ['rules_plugin',L('Правила плагинов','Plugin rules'),L('Дополнительные правила поведения, подключённые вместе с плагинами.','Additional behavior rules shipped inside installed plugins.'),[...rPlugin,...rOther],'rules'],
+    ['hooks',L('Хуки','Hooks'),L('Скрипты-перехватчики, которые срабатывают автоматически на событиях агента.','Event handlers triggered automatically during the agent lifecycle.'),rep.inv.hooks,'hooks']
   ]
 }
 
@@ -551,7 +672,7 @@ function renderConnectedResults(){
   const cats=connectedData()
   const q=invQuery.trim().toLowerCase()
   const sections=cats.filter(([id])=>invCat==='all'||invCat===id).map(([id,title,subtitle,arr,origKey])=>{
-    const items=arr.filter(x=>!q||[x.name,x.desc,x.scope,x.originLabel,x.path,x.plugin,...(x.tools||[])].join(' ').toLowerCase().includes(q))
+    const items=arr.filter(x=>!q||[x.name,x.desc,x.descEn,x.scope,trText(x.scope),x.originLabel,x.origin,x.path,x.plugin,...(x.tools||[])].join(' ').toLowerCase().includes(q))
     if(!items.length)return ''
     return `<div class="cat-sec">
       <div class="cat-head"><h3>${title}</h3><p>${subtitle}</p></div>
@@ -560,48 +681,49 @@ function renderConnectedResults(){
         const canToggle=app==='Codex'&&((x.kind==='plugin'&&x.tomlKey)||(x.kind==='mcp'&&x.config))
         const on=x.state!=='off'
         const meta=[]
-        const sc=String(x.scope||'').trim(), ol=String(x.originLabel||'').trim()
+        const sc=trText(String(x.scope||'').trim())
+        const ol=isEn()?(x.origin==='project'?'Project':x.origin==='builtin'?'Built-in':'Global'):String(x.originLabel||'').trim()
         if(sc&&sc.toLowerCase()!==ol.toLowerCase())meta.push(esc(sc))
-        if(x.tokens)meta.push(`≈${shortTok(x.tokens)} ток.`)
-        if(x.listed)meta.push('в каталоге сессии')
-        if(x.returned)meta.push('текст в результате')
-        if(x.inPrompt)meta.push('инструкция в журнале')
-        if(x.state==='partial')meta.push('частично по лимиту')
-        if(x.state==='limit')meta.push('за лимитом')
-        if(x.state==='broken')meta.push('файл недоступен')
-        if(x.state==='manual')meta.push('вручную')
-        if(x.kind==='skill'&&!x.listed&&!x.inPrompt&&x.state==='on')meta.push('на диске')
-        if(x.jump)meta.push(`<button class="jump" data-jump="${esc(x.jump)}">К событию</button>`)
-        if(x.here>0)meta.push(`<span class="used-dot">вызовов: ${x.here}</span>`)
-        else if(x.recent>0)meta.push(`за ${rep.scanned} чат.: ${x.recent}`)
-        if(!on)meta.push('<span class="off-tag">выключен</span>')
+        if(x.tokens)meta.push(`≈${shortTok(x.tokens)} ${L('ток.','tok.')}`)
+        if(x.listed)meta.push(L('в каталоге сессии','in session catalog'))
+        if(x.returned)meta.push(L('текст в результате','text returned'))
+        if(x.inPrompt)meta.push(L('инструкция в журнале','in prompt log'))
+        if(x.state==='partial')meta.push(L('частично по лимиту','truncated by limit'))
+        if(x.state==='limit')meta.push(L('за лимитом','over limit'))
+        if(x.state==='broken')meta.push(L('файл недоступен','file missing'))
+        if(x.state==='manual')meta.push(L('вручную','manual'))
+        if(x.kind==='skill'&&!x.listed&&!x.inPrompt&&x.state==='on')meta.push(L('на диске','on disk'))
+        if(x.jump)meta.push(`<button class="jump" data-jump="${esc(x.jump)}">${L('К событию','Jump to call')}</button>`)
+        if(x.here>0)meta.push(`<span class="used-dot">${L('вызовов','calls')}: ${x.here}</span>`)
+        else if(x.recent>0)meta.push(L(`за ${rep.scanned} чат.: ${x.recent}`,`last ${rep.scanned} chats: ${x.recent}`))
+        if(!on)meta.push(`<span class="off-tag">${L('выключен','disabled')}</span>`)
         return `<div class="cat-item" role="button" tabindex="0" data-inv="${origKey}:${idx}">
           ${renderTile(x,'cat-logo',20)}
           <div class="cat-body">
             <div class="cat-name"><span class="cut">${esc(x.name)}</span>${originBadge(x)}</div>
-            <div class="cat-desc">${esc(x.desc)}</div>
+            <div class="cat-desc">${esc(isEn()?(x.descEn||x.desc):x.desc)}</div>
             <div class="cat-meta">${meta.join(' · ')}</div>
           </div>
           <div class="cat-act">
-            ${canToggle?`<button class="switch-btn ${on?'':'off'}" data-tog-kind="${esc(x.kind)}" data-tog-target="${esc(x.tomlKey||x.name)}" data-tog-next="${on?'0':'1'}">${on?'Вкл':'Выкл'}</button>`:
+            ${canToggle?`<button class="switch-btn ${on?'':'off'}" data-tog-kind="${esc(x.kind)}" data-tog-target="${esc(x.tomlKey||x.name)}" data-tog-next="${on?'0':'1'}">${on?L('Вкл','On'):L('Выкл','Off')}</button>`:
               `<span style="color:var(--muted)">${ic(x.key?'chevron-right':'folder-open',16)}</span>`}
           </div>
         </div>`
       }).join('')}</div>
     </div>`
   }).filter(Boolean).join('')
-  return sections||'<div class="empty">Ничего не найдено</div>'
+  return sections||`<div class="empty">${L('Ничего не найдено','Nothing found')}</div>`
 }
 
 function renderConnected(){
   const cats=connectedData()
-  const filterBtns=[['all','Все'],...cats.filter(c=>c[3].length>0).map(([id,t,,arr])=>[id,`${t} (${arr.length})`])]
+  const filterBtns=[['all',L('Все','All')],...cats.filter(c=>c[3].length>0).map(([id,t,,arr])=>[id,`${t} (${arr.length})`])]
   if(invCat!=='all'&&!filterBtns.some(([id])=>id===invCat))invCat='all'
   return `<div class="conn-top">
-      <h2 class="conn-title">Подключено</h2>
-      <span class="live-pill"><i class="dot live"></i>Автообновление</span>
+      <h2 class="conn-title">${L('Подключено','Connected')}</h2>
+      <span class="live-pill"><i class="dot live"></i>${L('Автообновление','Live')}</span>
     </div>
-    <label class="search-pill">${ic('search',16)}<input id="invSearch" type="search" placeholder="Поиск плагинов, навыков, MCP, инструкций, хуков… (Ctrl+K)" value="${esc(invQuery)}"></label>
+    <label class="search-pill">${ic('search',16)}<input id="invSearch" type="search" placeholder="${L('Поиск плагинов, навыков, MCP, инструкций, хуков… (Ctrl+K)','Search plugins, skills, MCP, rules, hooks… (Ctrl+K)')}" value="${esc(invQuery)}"></label>
     <div class="chips">${filterBtns.map(([id,l])=>`<button class="chip ${invCat===id?'active':''}" data-icat="${id}">${l}</button>`).join('')}</div>
     <div id="invResults">${renderConnectedResults()}</div>`
 }
@@ -612,20 +734,20 @@ function renderSessionResults(){
   return list.map(s=>`<button class="sess-row ${s.id===rep?.id?'cur':''}" data-pick-sess="${esc(s.id)}">
     <span class="tool-ic t-file_read">${ic('message-square',15)}</span>
     <div class="tool-main">
-      <span class="tool-name cut">${esc(s.title||'Без названия')}</span>
-      <span class="tool-sub cut">${s.cwd?esc(s.cwd):'Глобальная сессия'}</span>
+      <span class="tool-name cut">${esc(trText(s.title)||L('Без названия','Untitled'))}</span>
+      <span class="tool-sub cut">${s.cwd?esc(s.cwd):L('Глобальная сессия','Global session')}</span>
     </div>
     <div class="row" style="gap:6px;flex:none">
       <span style="font-size:11.5px;color:var(--muted);white-space:nowrap">${relTime(s.time)}</span>
       ${s.id===rep?.id?`<span style="color:var(--blue)">${ic('check',15)}</span>`:''}
     </div>
-  </button>`).join('')||'<div class="empty">Сессий для этого приложения не найдено</div>'
+  </button>`).join('')||`<div class="empty">${L('Сессий для этого приложения не найдено','No sessions found for this app')}</div>`
 }
 
 function renderSessions(){
   const total=sessions.filter(s=>s.app===app).length
-  return `<div class="conn-top"><h2 class="conn-title">Чаты · ${esc(app)}</h2><span style="font-size:12.5px;color:var(--sub)">${total} сессий</span></div>
-    <label class="search-pill">${ic('search',16)}<input id="sessSearch" type="search" placeholder="Поиск по названию чата или проекту…" value="${esc(sessQuery)}"></label>
+  return `<div class="conn-top"><h2 class="conn-title">${L('Чаты','Chats')} · ${esc(app)}</h2><span style="font-size:12.5px;color:var(--sub)">${plural(total,'сессия','сессии','сессий','session','sessions')}</span></div>
+    <label class="search-pill">${ic('search',16)}<input id="sessSearch" type="search" placeholder="${L('Поиск по названию чата или проекту…','Search by chat title or project…')}" value="${esc(sessQuery)}"></label>
     <div class="sess-list" id="sessResults">${renderSessionResults()}</div>`
 }
 
@@ -637,33 +759,33 @@ function renderOverlay(){
     const mode=o.mode||'file'
     return `<div class="drawer">
       <div class="drawer-bar">
-        <button class="btn-soft" data-close-ov="1">${ic('arrow-left',14)} Назад</button>
-        <b class="grow cut" style="font-size:14.5px">${esc(f.title)}</b>
-        ${f.path?`<button class="btn-soft" data-reveal="${esc(f.path)}">${ic('folder-open',13)} Папка</button>`:''}
-        ${f.path?`<button class="icon-btn" data-copy="${esc(f.path)}" title="Копировать путь">${ic('copy',14)}</button>`:''}
+        <button class="btn-soft" data-close-ov="1">${ic('arrow-left',14)} ${L('Назад','Back')}</button>
+        <b class="grow cut" style="font-size:14.5px">${esc(trText(f.title))}</b>
+        ${f.path?`<button class="btn-soft" data-reveal="${esc(f.path)}">${ic('folder-open',13)} ${L('Папка','Folder')}</button>`:''}
+        ${f.path?`<button class="icon-btn" data-copy="${esc(f.path)}" title="${L('Копировать путь','Copy path')}">${ic('copy',14)}</button>`:''}
       </div>
       ${hasCall?`<div class="seg" style="align-self:flex-start">
-        <button class="seg-btn ${mode==='file'?'active':''}" data-ov-mode="file">Файл на диске</button>
-        <button class="seg-btn ${mode==='call'?'active':''}" data-ov-mode="call">Запись журнала (≈${num(o.tokens)} ток.)</button>
+        <button class="seg-btn ${mode==='file'?'active':''}" data-ov-mode="file">${L('Файл на диске','File on disk')}</button>
+        <button class="seg-btn ${mode==='call'?'active':''}" data-ov-mode="call">${L('Запись журнала','Log entry')} (≈${num(o.tokens)} ${L('ток.','tok.')})</button>
       </div>`:''}
       ${mode==='call'?`<pre class="codebox">${esc(o.callDetail)}</pre>`:`
         <div class="drawer-path">${esc(f.path)}</div>
         <textarea id="fileArea" class="codebox" spellcheck="false" ${f.editing?'':'readonly'}></textarea>
         <div class="row" style="justify-content:space-between;flex-wrap:wrap">
-          <span style="font-size:12px;color:var(--sub)">${f.editable?(f.editing?'Правка · перед записью покажем diff и создадим бэкап':'Файл доступен для редактирования'):'Только чтение (управляется самим приложением)'}</span>
-          ${f.editable?`<div class="row" style="gap:6px">${f.editing?`<button id="cancelEditBtn" class="btn-soft">Отмена</button>`:''}<button id="editBtn" class="btn-primary">${f.editing?'Проверить и сохранить':'Изменить файл'}</button></div>`:''}
+          <span style="font-size:12px;color:var(--sub)">${f.editable?(f.editing?L('Правка · перед записью покажем diff и создадим бэкап','Editing · diff preview and backup before saving'):L('Файл доступен для редактирования','Editable file')):L('Только чтение (управляется самим приложением)','Read-only (managed by the host app)')}</span>
+          ${f.editable?`<div class="row" style="gap:6px">${f.editing?`<button id="cancelEditBtn" class="btn-soft">${L('Отмена','Cancel')}</button>`:''}<button id="editBtn" class="btn-primary">${f.editing?L('Проверить и сохранить','Review & save'):L('Изменить файл','Edit file')}</button></div>`:''}
         </div>
       `}
     </div>`
   }
   return `<div class="drawer">
     <div class="drawer-bar">
-      <button class="btn-soft" data-close-ov="1">${ic('arrow-left',14)} Назад</button>
-      <b class="grow cut" style="font-size:14.5px">${esc(o.title)}</b>
-      ${o.path?`<button class="btn-soft" data-reveal="${esc(o.path)}">${ic('folder-open',13)} Папка</button>`:''}
-      <button class="btn-soft" data-copy-ov="1">${ic('copy',13)} Копировать</button>
+      <button class="btn-soft" data-close-ov="1">${ic('arrow-left',14)} ${L('Назад','Back')}</button>
+      <b class="grow cut" style="font-size:14.5px">${esc(trText(o.title))}</b>
+      ${o.path?`<button class="btn-soft" data-reveal="${esc(o.path)}">${ic('folder-open',13)} ${L('Папка','Folder')}</button>`:''}
+      <button class="btn-soft" data-copy-ov="1">${ic('copy',13)} ${L('Копировать','Copy')}</button>
     </div>
-    ${o.sub?`<div style="font-size:12px;color:var(--sub)">${esc(o.sub)}</div>`:''}
+    ${o.sub?`<div style="font-size:12px;color:var(--sub)">${esc(trText(o.sub))}</div>`:''}
     <pre class="codebox">${esc(o.text)}</pre>
   </div>`
 }
@@ -672,7 +794,7 @@ function draw(preserveScroll=false){
   renderHeader()
   const box=$('#main')
   if(!rep){
-    box.innerHTML=loadErr?`<div class="empty"><p style="margin-bottom:10px">${esc(loadErr)}</p><button class="btn-primary" data-retry="1">Повторить</button></div>`:'<div class="empty">Загрузка…</div>'
+    box.innerHTML=loadErr?`<div class="empty"><p style="margin-bottom:10px">${esc(loadErr)}</p><button class="btn-primary" data-retry="1">${L('Повторить','Retry')}</button></div>`:`<div class="empty">${L('Загрузка…','Loading…')}</div>`
     return
   }
   const prevTop=preserveScroll?box.scrollTop:0
@@ -718,7 +840,7 @@ async function openFileOverlay(key,title,extra={}){
   catch(error){
     if(n!==serial)return
     if(!extra.callDetail)throw error
-    overlay={type:'text',title,sub:'Доступна только запись журнала',text:extra.callDetail}
+    overlay={type:'text',title,sub:L('Доступна только запись журнала','Only log entry is available'),text:extra.callDetail}
     draw();return
   }
   if(n!==serial)return
@@ -736,7 +858,7 @@ async function saveEditedFile(){
   let i=0;while(i<a.length&&i<z.length&&a[i]===z[i])i++
   while(a.length>i&&z.length>i&&a.at(-1)===z.at(-1)){a.pop();z.pop()}
   const diff=[...a.slice(i).map(x=>'− '+x),...z.slice(i).map(x=>'+ '+x)].join('\n')
-  const ok=await askDialog({title:'Сохранить изменения на диск?',note:`${f.path} (строка ${i+1}). Будет создана резервная копия.`,diff,okText:'Сохранить'})
+  const ok=await askDialog({title:L('Сохранить изменения на диск?','Save changes to disk?'),note:L(`${f.path} (строка ${i+1}). Будет создана резервная копия.`,`${f.path} (line ${i+1}). A backup will be created.`),diff,okText:L('Сохранить','Save')})
   if(!ok)return
   const btn=$('#editBtn');if(btn)btn.disabled=true
   const n=++serial;deferredSnap=null
@@ -744,7 +866,7 @@ async function saveEditedFile(){
     const res=await api('save',{key:f.key,version:f.version,text:f.current})
     if(n!==serial)return
     f.version=res.version;f.original=f.current;f.editing=false;dirty=false;host('clean')
-    toast('Файл сохранён (резервная копия создана)')
+    toast(L('Файл сохранён (резервная копия создана)','File saved (backup created)'))
     try{
       const fresh=await api('inspect',{id:rep.id,app})
       if(n===serial)rep=fresh
@@ -758,14 +880,14 @@ async function saveEditedFile(){
 async function askLimit(){
   const model=rep?.ctx?.model
   if(!model)return
-  const val=await askDialog({title:`Лимит контекста для ${model}`,note:'Укажите размер контекстного окна в токенах (от 4 000 до 10 000 000):',inputVal:rep.ctx.limit||200000,okText:'Применить'})
+  const val=await askDialog({title:L(`Лимит контекста для ${model}`,`Context limit for ${model}`),note:L('Укажите размер контекстного окна в токенах (от 4 000 до 10 000 000):','Enter context window size in tokens (4,000 to 10,000,000):'),inputVal:rep.ctx.limit||200000,okText:L('Применить','Apply')})
   if(val===false)return
   const lim=Number(val)
-  if(!Number.isFinite(lim)||lim<4000||lim>10_000_000){toast('Введите число от 4 000 до 10 000 000');return}
+  if(!Number.isFinite(lim)||lim<4000||lim>10_000_000){toast(L('Введите число от 4 000 до 10 000 000','Enter a number between 4,000 and 10,000,000'));return}
   const n=++serial;deferredSnap=null
   const data=await api('set_limit',{id:rep.id,app,model,limit:Math.round(lim)})
   if(n!==serial)return
-  rep=data;toast('Лимит обновлён');draw()
+  rep=data;toast(L('Лимит обновлён','Limit updated'));draw()
 }
 
 $('#main').addEventListener('keydown',e=>{
@@ -807,7 +929,7 @@ $('#main').addEventListener('click',async e=>{
     const x=rep.instructions?.[+instBtn.dataset.inst]
     if(!x)return
     if(x.fileKey)await openFileOverlay(x.fileKey,x.name,{mode:'call',callDetail:x.text,tokens:x.tokens})
-    else{overlay={type:'text',title:x.name,sub:`${x.sub} · ≈${num(x.tokens)} токенов`,text:x.text||'Нет содержимого',path:x.filePath};draw()}
+    else{overlay={type:'text',title:x.name,sub:`${trText(x.sub)} · ≈${num(x.tokens)} ${L('токенов','tokens')}`,text:x.text||L('Нет содержимого','No content'),path:x.filePath};draw()}
     return
   }
 
@@ -855,7 +977,7 @@ $('#main').addEventListener('click',async e=>{
     try{
       const data=await api('toggle',{id:rep.id,kind:togBtn.dataset.togKind,target:togBtn.dataset.togTarget,enabled:togBtn.dataset.togNext==='1'})
       if(n!==serial)return
-      rep=data;toast('Сохранено в config.toml (вступит в силу в новом чате)');draw(true)
+      rep=data;toast(L('Сохранено в config.toml (вступит в силу в новом чате)','Saved to config.toml (applies in new chats)'));draw(true)
     }finally{togBtn.disabled=false}
     return
   }
@@ -867,7 +989,8 @@ $('#main').addEventListener('click',async e=>{
     if(!x)return
     if(x.key)await openFileOverlay(x.key,x.name)
     else{
-      const info=[x.desc,x.scope?'Источник: '+x.scope:'',x.tools?.length?'Инструменты:\n• '+x.tools.join('\n• '):'',x.path?'Путь: '+x.path:''].filter(Boolean).join('\n\n')
+      const desc=isEn()?(x.descEn||x.desc):x.desc
+      const info=[desc,x.scope?L('Источник: ','Source: ')+trText(x.scope):'',x.tools?.length?L('Инструменты:\n• ','Tools:\n• ')+x.tools.join('\n• '):'',x.path?L('Путь: ','Path: ')+x.path:''].filter(Boolean).join('\n\n')
       overlay={type:'text',title:x.name,sub:x.scope,text:info,path:x.path};draw()
     }
     return
@@ -880,15 +1003,15 @@ $('#main').addEventListener('click',async e=>{
   if(pickBtn){await inspectSession(pickBtn.dataset.pickSess);return}
 
   const modeBtn=t.closest('[data-ov-mode]')
-  if(modeBtn&&overlay){if(dirty){toast('Сохраните или отмените правки');return}overlay.mode=modeBtn.dataset.ovMode;draw();return}
+  if(modeBtn&&overlay){if(dirty){toast(L('Сохраните или отмените правки','Save or discard changes first'));return}overlay.mode=modeBtn.dataset.ovMode;draw();return}
 
   const revBtn=t.closest('[data-reveal]')
   if(revBtn){await api('reveal',{path:revBtn.dataset.reveal});return}
 
   const cpBtn=t.closest('[data-copy]')
-  if(cpBtn){host('copy:'+cpBtn.dataset.copy);toast('Скопировано');return}
+  if(cpBtn){host('copy:'+cpBtn.dataset.copy);toast(L('Скопировано','Copied'));return}
 
-  if(t.closest('[data-copy-ov]')){host('copy:'+(overlay?.text||''));toast('Скопировано');return}
+  if(t.closest('[data-copy-ov]')){host('copy:'+(overlay?.text||''));toast(L('Скопировано','Copied'));return}
   if(t.closest('[data-close-ov]')){if(!await guardDirty())return;overlay=null;editState=null;draw();return}
 })
 
@@ -936,6 +1059,8 @@ async function refresh(manual=false){
     const lst=await api('list')
     if(n!==serial)return
     if(lst.icons&&!Object.keys(ICONS).length){ICONS=lst.icons;setupChromeIcons()}
+    if(lst.lang==='ru'||lst.lang==='en')lang=lst.lang
+    applyChromeLang()
     sessions=lst.sessions;running=lst.running;loadErr=''
     if(lst.error&&manual)toast(lst.error)
     let nextApp=app
@@ -947,10 +1072,10 @@ async function refresh(manual=false){
     const data=await api('inspect',keepId?{id:keepId,app:nextApp}:{app:nextApp})
     if(n!==serial)return
     overlay=null;editState=null;rep=data;app=rep.app;draw()
-    if(manual)toast('Обновлено')
+    if(manual)toast(L('Обновлено','Refreshed'))
   }catch(e){
     if(n!==serial)return
-    loadErr='Не удалось загрузить данные: '+(e?.message||String(e))
+    loadErr=L('Не удалось загрузить данные: ','Failed to load data: ')+(e?.message||String(e))
     draw();toast(loadErr)
   }
 }

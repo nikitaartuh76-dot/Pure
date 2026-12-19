@@ -153,7 +153,7 @@ partial class Prism:Window {
  }
 
  Prism(){
-  mini=false;dock=false;Title="Prism · Инспектор контекста";WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.CanResize;Topmost=true;Background=Brushes.White;
+  mini=false;dock=false;Title="Prism";WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.CanResize;Topmost=true;Background=Brushes.White;
   chrome=new WindowChrome{CaptionHeight=0,ResizeBorderThickness=new Thickness(6),GlassFrameThickness=new Thickness(0),UseAeroCaptionButtons=false};
   WindowChrome.SetWindowChrome(this,chrome);
   var r=SystemParameters.WorkArea;Width=savedW;Height=savedH;Left=r.Right-Width-24;Top=r.Bottom-Height-32;SizePanel(true);

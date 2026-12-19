@@ -4,7 +4,7 @@
 
 [Русский](README.ru.md) · [Releases](../../releases) · [License](LICENSE)
 
-Prism is a Windows desktop inspector for Codex, Antigravity and Claude Code. Pick a conversation to see which tools ran after each request, inspect the recorded output and compare the session with the files on disk. The interface is currently in Russian. The screenshots below use fictional data.
+Prism is a Windows desktop inspector for Codex, Antigravity and Claude Code. Pick a conversation to see which tools ran after each request, inspect the recorded output and compare the session with the files on disk. The UI supports **English and Russian** (auto-detected from Windows locale, switchable anytime via the **EN / RU** button). The screenshots below use fictional data.
 
 <img src="docs/chat.png" width="420" alt="Conversation, token estimates and a skill read"> <img src="docs/connected.png" width="420" alt="Installed tools and links to the timeline">
 
@@ -18,11 +18,11 @@ Prism is independent of the agent vendors.
 
 ## Inspect a session
 
-Use **Ctrl+Alt+I** to show or hide Prism. Select a provider and open **Чаты** to choose a conversation. **Ctrl+F** searches the timeline, including saved output previews. Enter and Shift+Enter move between matches. **Ctrl+K** opens catalog search. **F5** refreshes the report.
+Use **Ctrl+Alt+I** to show or hide Prism. Select a provider and open **Chats** (**Чаты**) to choose a conversation. **Ctrl+F** searches the timeline, including saved output previews. Enter and Shift+Enter move between matches. **Ctrl+K** opens catalog search. **F5** refreshes the report.
 
-- **Лента чата** groups events by the preceding user message. Select a row for its source and recorded output. For linked files the journal and the current file are separate views.
-- **Подключено** lists configured resources. A catalog entry indicates availability. A call records a request. A matching skill header in the result indicates returned text. An explicit skill message is separate evidence of prompt content. None proves the model followed the instructions.
-- Use **К событию** to jump to the first matched skill or MCP call. A name match can be ambiguous. A missing event can mean the provider omitted it.
+- **Timeline** (**Лента чата**) groups events by the preceding user message. Select a row for its source and recorded output. For linked files the journal and the current file are separate views.
+- **Connected** (**Подключено**) lists configured resources with **Global**, **Project**, or **Built-in** badges. A catalog entry indicates availability. A call records a request. A matching skill header in the result indicates returned text. An explicit skill message is separate evidence of prompt content. None proves the model followed the instructions.
+- Use **Jump to call** (**К событию**) to jump to the first matched skill or MCP call. A name match can be ambiguous. A missing event can mean the provider omitted it.
 
 | Source | Last reported input | Tool evidence | Instructions |
 |---|---|---|---|

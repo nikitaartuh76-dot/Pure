@@ -383,6 +383,11 @@ mark{background:#ffdf80;color:#252018;border-radius:2px}
 .msg-chips .chip{font-size:11.5px;padding:3px 9px;gap:4px;display:inline-flex;align-items:center}
 .msg-chips .chip.problem{color:#b02042;border-color:#f8ccd5;background:#fff4f6}
 .msg-chips .chip.problem.active{background:#c81e45;color:#fff;border-color:#c81e45}
+.lang-btn{
+  font-size:11px;font-weight:700;letter-spacing:.4px;padding:3px 8px;border-radius:8px;
+  border:1px solid var(--line);background:var(--surface);color:var(--sub);height:26px;
+}
+.lang-btn:hover{background:var(--soft);color:var(--ink);border-color:var(--line2)}
 @media(max-height:790px) and (min-height:81px){
  main{padding:10px 14px 18px;gap:10px}
  .sess-banner{padding:8px 12px}

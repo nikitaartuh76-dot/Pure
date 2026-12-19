@@ -194,6 +194,12 @@ def check_toml_toggle():
             encoding='utf-8')
         core.C = harness.C = tp
         try:
+            # Also verify Windows 8.3 short paths (e.g. C:\Users\RUNNER~1\... on GitHub Actions) pass safely
+            if sys.platform == 'win32':
+                import ctypes
+                buf = ctypes.create_unicode_buffer(512)
+                if ctypes.windll.kernel32.GetShortPathNameW(str(tp), buf, 512):
+                    core.C = harness.C = Path(buf.value)
             core.toggle_codex({'kind': 'plugin', 'target': 'ponytail@ponytail', 'enabled': False})
             core.toggle_codex({'kind': 'mcp', 'target': 'context7', 'enabled': False})
             parsed = harness.tload(tp / 'config.toml')

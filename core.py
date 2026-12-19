@@ -335,13 +335,25 @@ def safe_write(p, raw, text_val, tag):
     return hashlib.sha256(data).hexdigest()
 
 
+def _is_safe_regular(p, st):
+    if not st or st.st_size > 2_000_000 or st.st_nlink != 1:
+        return False
+    if p.is_symlink() or p.parent.is_symlink():
+        return False
+    try:
+        # Compare against resolved parent so Windows 8.3 short paths (e.g. RUNNER~1) pass while file symlinks fail.
+        return os.path.normcase(str(p.resolve())) == os.path.normcase(str(p.parent.resolve() / p.name))
+    except (OSError, ValueError):
+        return False
+
+
 def fileop(q):
     key = q.get('key')
     if not isinstance(key, str) or key not in FILES:
         raise ValueError('Файл устарел, обновите экран')
     p, edit = FILES[key]
     st = safe_stat(p)
-    if not st or p.is_symlink() or p.resolve() != p.absolute() or st.st_size > 2_000_000 or st.st_nlink != 1:
+    if not _is_safe_regular(p, st):
         raise ValueError('Файл недоступен для безопасного просмотра')
     raw = p.read_bytes()
     version = hashlib.sha256(raw).hexdigest()
@@ -480,7 +492,7 @@ def toggle_codex(q):
         raise ValueError('Ожидалось булево значение enabled')
     p = C/'config.toml'
     st = safe_stat(p)
-    if not st or p.is_symlink() or p.resolve() != p.absolute() or st.st_size > 2_000_000 or st.st_nlink != 1:
+    if not _is_safe_regular(p, st):
         raise ValueError('config.toml недоступен для безопасного редактирования')
     raw = p.read_bytes()
     src = raw.decode('utf-8-sig')

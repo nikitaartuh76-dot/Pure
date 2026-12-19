@@ -41,8 +41,9 @@ jobs:
           foreach ($file in 'Prism.exe','ui/app.js','ui/styles.css','ui/index.html','licenses/NOTICE.txt') {
             if (!(Test-Path $file)) { throw "Missing $file" }
           }
-          $reply = '{"seq":1,"op":"inspect","app":"Codex","empty":true}' | python -I -u -X utf8 core.py | ConvertFrom-Json
-          if ($reply.result.app -ne 'Codex') { throw 'Backend failed' }
+          $raw = '{"seq":1,"op":"inspect","app":"Codex","empty":true}' | python -I -u -X utf8 core.py
+          $reply = $raw | ConvertFrom-Json
+          if ($reply.result.app -ne 'Codex') { throw "Backend failed: $raw" }
 
       - name: Upload Release Artifact
         uses: actions/upload-artifact@v4

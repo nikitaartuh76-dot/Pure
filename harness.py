@@ -589,10 +589,15 @@ def session_instructions(app, s, inv):
             if role:
                 sub += ' · '+role
             # A combined prompt can contain several files. Never pick an editor by basename.
+            norm_b = b['text'].replace('\r\n', '\n')
             matches = [r for r in inv['rules'] if r.get('text', '').strip() and
-                       r['text'].strip() in b['text']] if kind == 'rule' else []
+                       r['text'].replace('\r\n', '\n').strip() in norm_b] if kind == 'rule' else []
             r = matches[0] if len(matches) == 1 else {}
             org = r.get('origin', '') if kind == 'rule' else ''
+            if kind == 'rule' and len(matches) > 1:
+                scopes = list(dict.fromkeys(x.get('originLabel', '') for x in matches if x.get('originLabel')))
+                if scopes:
+                    sub += ' · ' + ' + '.join(scopes)
             out.append(dict(kind=kind, name=name, sub=sub, ruleScope=r.get('ruleScope', 'unknown'),
                             origin=org, originLabel=origin_label(org, kind) if org else '',
                             tokens=tok(b['text']), exact=False, fileKey=r.get('key', ''), filePath=r.get('path', ''),

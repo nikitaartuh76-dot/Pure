@@ -92,6 +92,9 @@ def check_rpc():
         for bad in ('123', 'null', '[1,2]', '"str"', '{broken'):
             resp = rpc_raw(bad)
             assert 'error' in resp, resp
+        # UTF-8 BOM prefixed JSON (e.g. PowerShell 5.1 with UTF8 $OutputEncoding) must succeed
+        bom_resp = rpc_raw('\ufeff' + json.dumps({'seq': 99, 'op': 'inspect', 'app': 'Codex', 'empty': True}))
+        assert bom_resp.get('seq') == 99 and bom_resp.get('result', {}).get('app') == 'Codex', bom_resp
         lst = rpc(1, 'list')
         assert isinstance(lst['sessions'], list) and len(lst['icons']) >= 40
         for i, app in enumerate(('Codex', 'Antigravity', 'Claude Code'), 2):
@@ -300,6 +303,11 @@ def check_rules_and_redaction():
         s = harness.blank()
         s['blocks']['AGENTS.md'] = dict(kind='rules', text='unmatched')
         assert not harness.session_instructions('Codex', s, dict(rules=rules))[0]['fileKey']
+        # CRLF in logged block must still match LF text read from disk
+        rules[0]['text'] = 'line1\nline2'
+        s['blocks']['AGENTS.md'] = dict(kind='rules', text='# AGENTS.md\r\nline1\r\nline2\r\n')
+        matched = harness.session_instructions('Codex', s, dict(rules=rules))[0]
+        assert matched['fileKey'] == rules[0]['key'] and matched['origin'] == 'project'
     assert harness.clean('a' * 30000 + ' API_KEY=mytestvalue').endswith('API_KEY=••••')
     assert 'mytestvalue' not in harness.clean('https://user:mytestvalue@example.com/')
 

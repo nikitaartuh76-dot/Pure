@@ -52,7 +52,7 @@ def load_icons():
     if ICONS_DIR.is_dir():
         for f in ICONS_DIR.glob('*.svg'):
             try:
-                s = re.sub(r'<!--.*?-->', '', f.read_text(encoding='utf-8',
+                s = re.sub(r'<!--.*?-->', '', f.read_text(encoding='utf-8-sig',
                            errors='replace'), flags=re.S).strip()
                 if f.stem.startswith('brand-') and 'fill=' not in s:
                     s = s.replace('<svg ', '<svg fill="currentColor" ', 1)
@@ -65,7 +65,7 @@ def load_icons():
 
 def load_settings():
     try:
-        val = json.loads(SETTINGS_FILE.read_text(encoding='utf-8'))
+        val = json.loads(SETTINGS_FILE.read_text(encoding='utf-8-sig'))
         return val if isinstance(val, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -664,6 +664,7 @@ OPS = {'warm': warm_history, 'list': lambda q: list_sessions(
 
 if __name__ == '__main__':
     for line in sys.stdin:
+        line = line.lstrip('\ufeff')
         if not line.strip():
             continue
         q = {}

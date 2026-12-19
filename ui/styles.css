@@ -71,6 +71,7 @@ header{
 
 /* Main Scrollable Area */
 main{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:14px 16px 24px;display:flex;flex-direction:column;gap:14px}
+main>*:not(.drawer){flex-shrink:0}
 
 /* Prominent Active Session Header */
 .sess-banner{

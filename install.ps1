@@ -128,7 +128,7 @@ Start-Process -FilePath $psExe -ArgumentList '-NoProfile','-WindowStyle','Hidden
     $regKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Prism'
     New-Item -Path $regKey -Force | Out-Null
     Set-ItemProperty $regKey -Name DisplayName -Value 'Prism — Инспектор контекста ИИ-агентов'
-    Set-ItemProperty $regKey -Name DisplayVersion -Value '0.1.0'
+    Set-ItemProperty $regKey -Name DisplayVersion -Value '0.1.1'
     Set-ItemProperty $regKey -Name Publisher -Value 'Prism'
     Set-ItemProperty $regKey -Name InstallLocation -Value $installDir
     Set-ItemProperty $regKey -Name DisplayIcon -Value "`"$exePath`",0"

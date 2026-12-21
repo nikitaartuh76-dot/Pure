@@ -13,12 +13,16 @@ partial class Prism {
  [DllImport("user32.dll")]static extern bool SetWindowPos(IntPtr h,IntPtr z,int x,int y,int w,int height,uint flags);
  [DllImport("user32.dll")]static extern IntPtr GetAncestor(IntPtr h,uint flags);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetWindowText(IntPtr h,StringBuilder sb,int max);
- [DllImport("user32.dll")]static extern bool ShowWindow(IntPtr h,int cmd);
+
  [DllImport("kernel32.dll")]static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]static extern bool QueryFullProcessImageName(IntPtr h,uint flags,StringBuilder sb,ref uint size);
  [DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr h);
 
- IntPtr target,last;string targetAgent="";bool dock,manual,paused;
+ IntPtr target,last;
+ string targetAgent="";
+ bool dock,paused,freePin=true,attached;
+ bool? miniChoice;
+ string DockFile { get { return Path.ChangeExtension(placement,"dock"); } }
  Action<string,string> notify;DispatcherTimer dockTimer;
 
  static string ProcessBaseName(uint pid){
@@ -53,31 +57,98 @@ partial class Prism {
  }
 
  void Report(){
-  if(notify!=null)notify(!dock?"Свободно":targetAgent==""?"Жду агента":targetAgent,targetAgent);
+  if(notify!=null)notify(!dock?"Свободно":!attached?"Жду агента":targetAgent,attached?targetAgent:"");
+ }
+
+ void ToggleDock(bool restore){
+  if(!dock){
+   RememberPanel();
+   SaveUserSize();
+   freePin=Topmost;
+   wide=false;
+  }
+  dock=!dock;
+  paused=false;
+  attached=false;
+  miniChoice=null;
+  try{
+   Directory.CreateDirectory(Path.GetDirectoryName(placement));
+   File.WriteAllText(DockFile,dock?"auto":"free");
+  }catch(IOException){}catch(UnauthorizedAccessException){}
+  if(!dock){
+   Topmost=freePin;
+   if(restore){
+    mini=false;
+    SizePanel();
+    RestorePanel();
+   }
+  }else{
+   if(Agent(target)!=targetAgent)target=IntPtr.Zero;
+   last=IntPtr.Zero;
+   Follow();
+  }
+  Report();
+ }
+
+ // Coordinates are pixels on the target monitor. Never resize the agent.
+ static Box Layout(Box agent,RECT work,double scale,bool? choice,out bool compact){
+  int gap=(int)Math.Round(10*scale),min=(int)Math.Ceiling(452*scale);
+  int right=work.R-agent.r-gap*2,left=agent.x-work.L-gap*2;
+  bool outside=Math.Max(left,right)>=min;
+  bool onLeft=outside?right<min:left>right;
+  compact=choice??!outside;
+  int w=compact?(int)(238*scale):Math.Min((int)(500*scale),outside?(onLeft?left:right):work.R-work.L-gap*2);
+  int h=compact?(int)(40*scale):Math.Min(Math.Max((int)(380*scale),agent.b-agent.y-(outside?0:(int)(168*scale))),work.B-work.T-gap*2);
+  int x=outside?(onLeft?agent.x-gap-w:agent.r+gap):(onLeft?agent.x+gap:agent.r-w-gap);
+  int y=agent.y+(outside?0:(int)(54*scale));
+  x=Math.Max(work.L+gap,Math.Min(x,work.R-gap-w));
+  y=Math.Max(work.T+gap,Math.Min(y,work.B-gap-h));
+  return new Box{x=x,y=y,r=x+w,b=y+h};
  }
 
  void Follow(){
-  if(closing||!dock||paused)return;
+  if(!dock||closing||paused||WindowState==System.Windows.WindowState.Minimized)return;
   var fg=GetForegroundWindow();
-  if(fg==handle||GetAncestor(fg,3)==handle)return;
-  if(fg!=IntPtr.Zero&&fg!=last){
-   last=fg;var ag=Agent(fg);
-   target=ag!=""?fg:IntPtr.Zero;targetAgent=ag;manual=false;Report();
+  bool self=fg==handle||GetAncestor(fg,3)==handle;
+  if(!self&&fg!=IntPtr.Zero&&fg!=last){
+   last=fg;
+   string ag=Agent(fg);
+   if(target!=fg){
+    if(ag!=""&&!dirty)miniChoice=null;
+    target=ag==""?IntPtr.Zero:fg;
+    targetAgent=ag;
+    if(attached){attached=false;Report();}
+   }
   }
-  if(manual)return;
-  Box b;if(target==IntPtr.Zero||IsIconic(target)||!GetWindowRect(target,out b)){if(mini&&IsVisible)Hide();return;}
-  Box now;if(!GetWindowRect(handle,out now))return;
-  int width=Math.Max(1,now.r-now.x),height=Math.Max(1,now.b-now.y);
-  var scale=GetDpiForWindow(target)/96.0;if(scale<=0)scale=1;
-  int x=b.r-width-(int)(20*scale),y=b.b-height-(int)(76*scale);
-  var mon=MonitorFromWindow(target,2);
+  Box b;
+  if(target==IntPtr.Zero||IsIconic(target)||!GetWindowRect(target,out b)){
+   if(attached){attached=false;Report();}
+   // Remain reachable from the taskbar, behind unrelated applications.
+   if(!self&&Topmost){
+    Topmost=false;
+    SetWindowPos(handle,new IntPtr(1),0,0,0,0,0x13);
+   }
+   return;
+  }
   var mi=new MONITORINFO{cbSize=Marshal.SizeOf(typeof(MONITORINFO))};
-  if(mon!=IntPtr.Zero&&GetMonitorInfo(mon,ref mi)){
-   x=Math.Max(mi.rcWork.L+8,Math.Min(x,mi.rcWork.R-width-8));
-   y=Math.Max(mi.rcWork.T+8,Math.Min(y,mi.rcWork.B-height-8));
-  }
-  if(!IsVisible)ShowWindow(handle,4);
-  if(now.x!=x||now.y!=y)SetWindowPos(handle,IntPtr.Zero,x,y,0,0,0x55);
+  if(!GetMonitorInfo(MonitorFromWindow(target,2),ref mi))return;
+  var scale=GetDpiForWindow(target)/96.0;if(scale<=0)scale=1;
+  bool compact;
+  Box dest=Layout(b,mi.rcWork,scale,dirty?(bool?)false:miniChoice,out compact);
+  if(mini!=compact){mini=compact;SizePanel();}
+  Box now;
+  if(GetWindowRect(handle,out now)&&(now.x!=dest.x||now.y!=dest.y||now.r!=dest.r||now.b!=dest.b))
+   SetWindowPos(handle,IntPtr.Zero,dest.x,dest.y,dest.r-dest.x,dest.b-dest.y,0x14);
+  if(!Topmost)Topmost=true;
+  if(!attached){attached=true;Report();}
+ }
+
+ void SetMini(bool compact){
+  if(!mini){RememberPanel();SaveUserSize();}
+  if(dock)miniChoice=compact;
+  mini=compact;
+  SizePanel();
+  if(dock)Follow();
  }
 
  void StartDock(){

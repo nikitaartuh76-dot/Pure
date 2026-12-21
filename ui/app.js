@@ -25,6 +25,11 @@ const FACT_KEY_EN={
   'Событие':'Event','Журнал':'Log'
 }
 const PHRASE_EN={
+  'Каталог скиллов':'Skills catalog','Каталог отложенных инструментов':'Deferred tools catalog',
+  'Разрешения и песочница':'Permissions and sandbox','Окружение (папка, оболочка, дата)':'Environment (directory, shell, date)',
+  'Роль в команде агентов':'Agent team role','Режим субагентов':'Subagent mode','Режим работы':'Collaboration mode',
+  'Память Codex (memories)':'Codex memory','Инструкции пользователя':'User instructions','AGENTS.md (ваши инструкции)':'AGENTS.md (your instructions)',
+  'Внешний':'External','Источник неизвестен':'Unknown source',
   'Глобальное (ваше)':'Global (yours)','Глобальный':'Global','Глобальная':'Global',
   'Общий ~/.agents':'Shared ~/.agents','Встроен в Antigravity':'Built into Antigravity',
   'Встроен в Codex':'Built into Codex','Системный Codex':'System Codex','Ваш конфиг':'Your config',
@@ -61,6 +66,8 @@ function trText(s){
   if(PHRASE_EN[str])return PHRASE_EN[str]
   return str
     .replace(/^Плагин /,'Plugin ')
+    .replace(/^Проект \(корень\) · /,'Project (root) · ')
+    .replace(/^Часть проекта · /,'Project subfolder · ')
     .replace(/^Проект · /,'Project · ')
     .replace(/^Чат · /,'Chat · ')
     .replace(/^Чат \(/,'Chat (')
@@ -83,6 +90,8 @@ function trText(s){
     .replace(/^Встроенная · /,'Built-in · ')
     .replace(/^Из проекта · /,'Project · ')
     .replace(/ · Плагин /g,' · Plugin ')
+    .replace(/ · Проект \(корень\) · /g,' · Project (root) · ')
+    .replace(/ · Часть проекта · /g,' · Project subfolder · ')
     .replace(/ · Проект · /g,' · Project · ')
     .replace(/ · Общий ~\/\.agents/g,' · Shared ~/.agents')
     .replace(/ · Встроен в Antigravity/g,' · Built into Antigravity')
@@ -91,18 +100,22 @@ function trText(s){
     .replace(/ · Глобальное \(ваше\)/g,' · Global (yours)')
     .replace(/ · Ваш конфиг/g,' · Your config')
 }
-function trDock(raw){
-  if(!isEn())return raw
-  if(raw==='Свободно')return 'Free'
-  if(raw.startsWith('Рядом: '))return 'Docked: '+raw.slice(7)
-  return raw
+function renderDock(){
+  const b=$('#dock'),waiting=lastDockRaw==='Жду агента'
+  b.textContent=!followApp?L('Привязать','Auto-dock'):waiting?L('Жду агента','Waiting'):L('Отвязать','Undock')
+  b.title=!followApp?L('Следовать за окном агента. Если сбоку нет места, появится мини-индикатор.','Follow the agent window. When space is tight, show a mini bar.'):
+    waiting?L('Перейдите в Codex, Antigravity или Claude Code. Нажмите ещё раз для отмены.','Focus Codex, Antigravity or Claude Code. Click again to cancel.'):
+    L('Рядом с ','Following ')+lastDockRaw+L('. Вернуть свободное окно.','. Restore floating window.')
+  b.classList.toggle('on',followApp)
+  b.setAttribute('aria-pressed',String(followApp))
+  $('#pin').disabled=followApp
+  if(followApp)$('#wide').classList.remove('on')
 }
 function applyChromeLang(){
   document.documentElement.lang=lang
   const lb=$('#langBtn')
   if(lb){lb.textContent=lang.toUpperCase();lb.title=isEn()?'Switch to Russian':'Переключить на английский'}
-  $('#dock').textContent=trDock(lastDockRaw)
-  $('#dock').title=L('Привязка к активному окну агента','Dock next to active agent window')
+  renderDock()
   $('#pin').title=L('Поверх всех окон','Always on top')
   $('#wide').title=L('Широкий / компактный режим','Wide / compact mode')
   $('#mini').title=L('Свернуть в мини-индикатор','Collapse to mini bar')
@@ -117,43 +130,331 @@ function applyChromeLang(){
 
 let ICONS={}
 const KIND_ICON={
-  plan:'list-checks',environment:'square-terminal',developer:'code-xml',schema:'braces',catalog:'list-tree',rule:'book-marked',skill:'sparkles',plugin:'puzzle',mcp:'plug',hook:'webhook',
-  cmd:'terminal',file_read:'scan-text',file_edit:'file-diff',search:'text-search',
-  agent:'bot-message-square',tool:'workflow',memory:'brain',compact:'archive',error:'circle-alert',system:'cpu'
+  plan:'list-checks',environment:'square-terminal',developer:'code-xml',schema:'braces',catalog:'list-tree',rule:'book-marked',skill:'book-open-text',plugin:'blocks',mcp:'plug',hook:'webhook',
+  cmd:'terminal',file_read:'file-text',file_edit:'file-diff',search:'search',
+  agent:'bot',tool:'wrench',memory:'brain',compact:'archive',error:'circle-alert',system:'cpu'
 }
 const APP_ICON={Codex:'brand-openai',Antigravity:'brand-gemini','Claude Code':'brand-claude'}
 const ic=(name,size=16)=>`<span class="ic" style="width:${size}px;height:${size}px">${ICONS[name]||''}</span>`
 
+const BRAND_ALIASES={
+  node:'nodedotjs',nodejs:'nodedotjs',node_repl:'nodedotjs',
+  py:'python',python3:'python',pythonw:'python',pytest:'python',pip:'python',pip3:'python',mypy:'python',ruff:'python',uvicorn:'python',
+  npx:'npm',pnpx:'pnpm',bunx:'bun',
+  postgres:'postgresql',psql:'postgresql',pg_dump:'postgresql',sqlite3:'sqlite',mongosh:'mongodb',mongo:'mongodb','redis-cli':'redis',
+  kubectl:'kubernetes',helm:'kubernetes',cargo:'rust',rustc:'rust',rustup:'rust',gofmt:'go',
+  csc:'dotnet',msbuild:'dotnet','docker-compose':'docker',
+  'google-drive':'googledrive','chrome-devtools':'googlechrome',
+  tsc:'typescript',tsx:'typescript','ts-node':'typescript',ipython:'jupyter',
+  gh:'github',glab:'gitlab'
+}
+const CMD_SKIP=new Set(['cd','set-location','sl','pushd','push-location','popd','pop-location','env','set','export','cls','clear'])
+function cmdBrandKey(cmd){
+  const parts=String(cmd||'').split(/\s*(?:&&|\|\||;|\r?\n)\s*/)
+  for(const raw of parts){
+    let seg=raw.trim().replace(/^&\s*/,'')
+    while(/^(?:\$env:[a-z0-9_]+|[a-z_][a-z0-9_]*)=\S+\s+/i.test(seg))seg=seg.replace(/^(?:\$env:[a-z0-9_]+|[a-z_][a-z0-9_]*)=\S+\s+/i,'')
+    if(!seg)continue
+    const m=seg.match(/^"([^"]+)"|^'([^']+)'|^([^\s|]+)/)
+    let tok=(m?.[1]||m?.[2]||m?.[3]||'').trim()
+    if(!tok)continue
+    const base=tok.split(/[\\/]/).pop().toLowerCase()
+    if(CMD_SKIP.has(base))continue
+    if(base.endsWith('.py'))return 'python'
+    if(base.endsWith('.ts')||base.endsWith('.tsx'))return 'typescript'
+    if(base.endsWith('.js')||base.endsWith('.mjs')||base.endsWith('.cjs'))return 'javascript'
+    if(base.endsWith('.ipynb'))return 'jupyter'
+    return base.replace(/\.(exe|cmd|bat|ps1)$/i,'')
+  }
+  return ''
+}
 function brandFor(item){
   let key=''
-  if(item.kind==='cmd'){
-    const cmd=item.facts?.['Команда']||item.name||''
-    key=(cmd.match(/^\s*([a-z0-9._-]+)(?=\s|$)/i)?.[1]||'').replace(/\.exe$/i,'')
-  }else if(['mcp','plugin','skill'].includes(item.kind))key=String(item.name).split(' · ')[0]
+  if(item.kind==='cmd')key=cmdBrandKey(item.facts?.['Команда']||item.name||'')
+  else if(['mcp','plugin','skill'].includes(item.kind))key=String(item.name).split(' · ')[0]
   key=key.toLowerCase().replace(/^mcp__|[-_]mcp$/g,'')
-  const aliases={node:'nodedotjs',node_repl:'nodedotjs',python3:'python',npx:'npm',postgres:'postgresql',
-    psql:'postgresql',sqlite3:'sqlite',kubectl:'kubernetes',cargo:'rust','google-drive':'googledrive',
-    'chrome-devtools':'googlechrome',tsc:'typescript',gh:'github',pip:'pypi',pip3:'pypi'}
-  const icon='brand-'+(aliases[key]||key)
+  const icon='brand-'+(BRAND_ALIASES[key]||key)
   return Object.hasOwn(ICONS,icon)?icon:''
 }
 function renderTile(item,cls,icSize=16){
   const brand=brandFor(item)
-  if(brand&&(!item.logo||item.inheritedLogo))return `<span class="${cls} original">${ic(brand,icSize+5)}</span>`
-  if(typeof item.logo==='string'&&SAFE_LOGO_RE.test(item.logo))return `<span class="${cls}"><img src="${esc(item.logo)}" alt=""></span>`
+  if(brand&&(!item.logo||item.inheritedLogo))return `<span class="${cls} original">${ic(brand,icSize+4)}</span>`
+  if(typeof item.logo==='string'&&SAFE_LOGO_RE.test(item.logo))return `<span class="${cls} original"><img src="${esc(item.logo)}" alt=""></span>`
   let k=item.kind==='mcp'?'brand-modelcontextprotocol':KIND_ICON[item.kind]||'wrench'
   if(item.kind==='rule'&&item.ruleScope==='project')k='folder-git-2'
   else if(item.kind==='rule'&&item.ruleScope==='plugin')k='scroll-text'
   return `<span class="${cls} t-${esc(item.kind)}">${ic(k,icSize)}</span>`
 }
 
-const ORIGIN_KINDS=new Set(['plugin','skill','rule','mcp','hook'])
-function originBadge(x){
-  if(!x?.origin||!ORIGIN_KINDS.has(x.kind))return ''
-  const lbl=isEn()?(x.origin==='project'?'Project':x.origin==='builtin'?'Built-in':'Global')
-    :(x.originLabel||(x.origin==='project'?'Из проекта':x.origin==='builtin'?(x.kind==='rule'?'Встроенная':'Встроенный'):(x.kind==='rule'?'Глобальная':'Глобальный')))
-  return `<span class="origin-tag origin-${esc(x.origin)}">${esc(lbl)}</span>`
+// The same source vocabulary is used in the inventory, session and timeline.
+const sources={
+  user:['user','Пользовательские','User-defined'],
+  builtin:['cpu','Встроенные','Built-in'],
+  external:['puzzle','Внешние','External'],
+  unknown:['circle-dashed','Неизвестно','Unknown'],
+  mixed:['layers','Разные источники','Multiple sources']
 }
+const scopes={
+  global:['globe','Глобально','Global'],
+  project:['folder-git-2','В проекте','Project'],
+  unknown:['circle-dashed','Неизвестно','Unknown'],
+  mixed:['layers','Разные области','Multiple scopes']
+}
+const sourceOf=x=>Object.hasOwn(sources,x.provider)?x.provider:'unknown'
+const scopeOf=x=>Object.hasOwn(scopes,x.appliesTo)?x.appliesTo:'unknown'
+const sourceName=id=>L(...sources[id].slice(1))
+const scopeName=id=>L(...scopes[id].slice(1))
+function sourceTitle(x){
+  const id=sourceOf(x)
+  if(isEn()||id==='mixed')return sourceName(id)
+  if(id==='unknown')return 'Источник неизвестен'
+  if(x.kind==='rule')return {user:'Пользовательское',builtin:'Встроенное',external:'Внешнее'}[id]
+  return {user:'Пользовательский',builtin:'Встроенный',external:'Внешний'}[id]
+}
+function scopeTitle(x){
+  return scopeOf(x)==='unknown'?L('Область неизвестна','Unknown scope'):scopeName(scopeOf(x))
+}
+function sourceDetail(x){
+  const parts=[]
+  if(x.namespace)parts.push(x.namespace)
+  if(x.plugin)parts.push(L('Плагин ','Plugin ')+x.plugin)
+  if(scopeOf(x)==='project'&&(x.projectSubpath||x.kind==='rule'))parts.push(x.projectSubpath||L('Корень проекта','Project root'))
+  if(x.kind==='plugin'&&x.scope&&scopeOf(x)!=='project'&&!x.scope.startsWith('Встроен'))parts.push(x.scope)
+  if(x.scope==='Общий ~/.agents')parts.push('~/.agents')
+  if(x.kind==='mcp'&&!x.plugin&&x.path)parts.push(x.path.split(/[\\/]/).pop())
+  return parts.join(' · ')
+}
+function originBadge(x){
+  if(!x.provider&&!x.appliesTo)return ''
+  if(sourceOf(x)==='unknown'&&scopeOf(x)==='unknown')return `<span class="origin-tag origin-unknown">${L('Не определено','Unknown')}</span>`
+  return `<span class="origin-tag origin-${sourceOf(x)}">${esc(sourceTitle(x))}</span>${axisLabel(x,false)}`
+}
+function axisLabel(x,showProvider){
+  const id=showProvider?sourceOf(x):scopeOf(x)
+  const icon=(showProvider?sources:scopes)[id][0]
+  return `<span class="axis-label axis-${id}">${ic(icon,13)}${esc(showProvider?sourceTitle(x):scopeTitle(x))}</span>`
+}
+function sourceHeader(id,title,count){
+  return `<span class="source-heading origin-${id}">${ic((sources[id]||scopes[id])[0],15)}${esc(title)}<span>${count}</span></span>`
+}
+function matchesAxes(x,provider,scope){
+  return (provider==='all'||provider===sourceOf(x))&&(scope==='all'||scope===scopeOf(x))
+}
+
+function isUsedInSession(x){
+  return Boolean(x.here>0||(x.kind==='skill'&&(x.returned||x.inPrompt))||(x.kind==='rule'&&x.returned)||(x.kind==='hook'&&x.inPrompt))
+}
+
+function buildContextModel(rep){
+  const insts=rep?.instructions||[]
+  const inv=rep?.inv||{}
+  const hasLog=insts.some(x=>x.evidence==='log')
+  const totalTokens=insts.filter(x=>!x.historical).reduce((s,x)=>s+(x.tokens||0),0)
+  const picked=x=>hasLog?Boolean(x.inContext||x.here>0):Boolean(x.inContext||x.here>0||x.state==='on')
+  const pickedTool=x=>Boolean(x.inContext||x.here>0)
+  const normPath=p=>String(p||'').replaceAll('/','\\').toLowerCase()
+  const normName=s=>String(s||'').toLowerCase().replace(/^mcp__/,'').replace(/[^a-zа-яё0-9]/g,'')
+  const byScope=(a,b)=>scopeOf(a).localeCompare(scopeOf(b))||(a.projectSubpath||'').localeCompare(b.projectSubpath||'')||String(a.name||'').localeCompare(String(b.name||''))
+
+  let skillCatalog=null,mcpCatalog=null
+  const agentSchemas=[],mcpSchemas=[],ruleInsts=[],hookInsts=[],systemInsts=[],archiveInsts=[]
+  insts.forEach((x,i)=>{
+    if(x.historical){archiveInsts.push({...x,instIdx:i});return}
+    if(x.kind==='rule'){ruleInsts.push({...x,instIdx:i});return}
+    if(x.kind==='hook'){hookInsts.push({...x,instIdx:i});return}
+    if(x.kind==='catalog'){
+      if(/скилл|навык|skill/i.test(x.name||'')){if(skillCatalog==null)skillCatalog=i}
+      else if(mcpCatalog==null)mcpCatalog=i
+      return
+    }
+    if(x.kind==='schema'){
+      if(x.evidence==='disk'){if(mcpCatalog==null)mcpCatalog=i}
+      else if(/^Инструменты: mcp__|^Tools: mcp__/i.test(x.name||''))mcpSchemas.push({...x,instIdx:i})
+      else agentSchemas.push(i)
+      return
+    }
+    systemInsts.push({...x,instIdx:i})
+  })
+
+  const groups=[]
+
+  // 1. Rules & instructions (grouped by scope)
+  const allRules=[...ruleInsts]
+  const ruleByInst=new Map(allRules.map(x=>[x.instIdx,x]))
+  const ruleByPath=new Map()
+  for(const x of allRules){if(x.filePath)ruleByPath.set(normPath(x.filePath),x)}
+  ;(inv.rules||[]).forEach((r,i)=>{
+    const match=(r.instructionIndex!=null&&ruleByInst.get(r.instructionIndex))||(r.path&&ruleByPath.get(normPath(r.path)))||null
+    if(match){
+      if(r.returned)match.returned=true
+      if(r.inPrompt)match.inPrompt=true
+      if(r.here>0)match.here=(match.here||0)+r.here
+      if(r.failed)match.failed=(match.failed||0)+r.failed
+      if(r.jump&&!match.jump)match.jump=r.jump
+      if(r.useJump&&!match.useJump)match.useJump=r.useJump
+      if(['partial','limit','broken'].includes(r.state))match.state=r.state
+      return
+    }
+    if(!picked(r))return
+    const added={...r,invCat:'rules',invIdx:i,evidence:r.inPrompt||r.returned?'log':r.here>0?'used':'disk'}
+    if(r.path)ruleByPath.set(normPath(r.path),added)
+    allRules.push(added)
+  })
+  const ruleTitles={
+    global:L('Глобальные правила','Global rules'),
+    project:L('Правила проекта','Project rules'),
+    mixed:L('Правила разных областей','Rules with multiple scopes'),
+    unknown:L('Правила без области','Rules of unknown scope')
+  }
+  for(const id of ['global','project','mixed','unknown']){
+    const items=allRules.filter(x=>scopeOf(x)===id).sort(byScope)
+    if(items.length)groups.push({id:'rules-'+id,cat:'rules',groupAxis:'scope',axisId:id,title:ruleTitles[id],items,defaultCollapsed:false,rawIndices:[]})
+  }
+
+  // 2. Tools & MCP (grouped by source; external first)
+  const pickedMcp=[]
+  const coveredMcpNames=new Set(),coveredSchemaIdxs=new Set()
+  ;(inv.mcp||[]).forEach((m,i)=>{
+    if(!picked(m))return
+    const sIdx=m.schemaIndex!=null&&insts[m.schemaIndex]&&!insts[m.schemaIndex].historical?m.schemaIndex:null
+    if(sIdx!=null)coveredSchemaIdxs.add(sIdx)
+    coveredMcpNames.add(normName(m.name))
+    if(m.full)coveredMcpNames.add(normName(m.full))
+    const tokens=(sIdx!=null&&insts[sIdx].tokens)||m.tokens||0
+    const evidence=sIdx!=null?'schema':m.listed?'catalog':m.here>0?'used':'disk'
+    pickedMcp.push({...m,invCat:'mcp',invIdx:i,schemaIndex:sIdx,tokens,evidence})
+  })
+  for(const ms of mcpSchemas){
+    if(coveredSchemaIdxs.has(ms.instIdx))continue
+    const cleanName=String(ms.name||'').replace(/^Инструменты: mcp__|^Tools: mcp__/i,'')
+    const key=normName(cleanName)
+    if(coveredMcpNames.has(key)){
+      const target=pickedMcp.find(m=>m.schemaIndex==null&&(normName(m.name)===key||normName(m.full)===key))
+      if(target){
+        target.schemaIndex=ms.instIdx
+        target.tokens=ms.tokens||target.tokens||0
+        target.evidence='schema'
+      }
+      continue
+    }
+    pickedMcp.push({...ms,kind:'mcp',name:cleanName,evidence:'schema'})
+  }
+  const mcpTitles={
+    external:L('Внешние MCP-серверы','External MCP servers'),
+    builtin:L('Встроенные MCP-серверы','Built-in MCP servers'),
+    user:L('Пользовательские MCP-серверы','User-defined MCP servers'),
+    unknown:L('MCP без установленного источника','MCP servers of unknown origin')
+  }
+  let mcpCatalogAttached=false
+  for(const id of ['external','builtin','user','unknown']){
+    const items=pickedMcp.filter(x=>sourceOf(x)===id).sort(byScope)
+    if(!items.length)continue
+    const rawIndices=!mcpCatalogAttached&&mcpCatalog!=null?[mcpCatalog]:[]
+    if(rawIndices.length)mcpCatalogAttached=true
+    groups.push({id:'mcp-'+id,cat:'tools',groupAxis:'source',axisId:id,title:mcpTitles[id],items,defaultCollapsed:id==='unknown',rawIndices})
+  }
+  if(!mcpCatalogAttached&&mcpCatalog!=null){
+    groups.push({id:'mcp-catalog',cat:'tools',groupAxis:'source',axisId:'mixed',title:L('Каталог MCP-серверов','MCP servers catalog'),items:[{...insts[mcpCatalog],instIdx:mcpCatalog}],defaultCollapsed:false,rawIndices:[]})
+  }
+
+  const pickedTools=[]
+  ;(inv.tools||[]).forEach((t,i)=>{
+    if(pickedTool(t))pickedTools.push({...t,invCat:'tools',invIdx:i,evidence:t.listed?'schema':'used'})
+  })
+  if(pickedTools.length){
+    pickedTools.sort((a,b)=>(b.here||0)-(a.here||0)||String(a.name||'').localeCompare(String(b.name||'')))
+    groups.push({id:'agent-tools',cat:'tools',groupAxis:'source',axisId:'builtin',title:L('Встроенные инструменты агента','Built-in agent tools'),items:pickedTools,defaultCollapsed:true,rawIndices:agentSchemas})
+  }else if(agentSchemas.length){
+    const schemaItems=agentSchemas.map(i=>({...insts[i],instIdx:i}))
+    groups.push({id:'agent-tools',cat:'tools',groupAxis:'source',axisId:'builtin',title:L('Встроенные инструменты агента','Built-in agent tools'),items:schemaItems,defaultCollapsed:true,rawIndices:[]})
+  }
+
+  // 3. Skills (loaded in chat first, then catalog/disk grouped by source)
+  const pickedSkills=[]
+  ;(inv.skills||[]).forEach((sk,i)=>{
+    if(picked(sk))pickedSkills.push({...sk,invCat:'skills',invIdx:i,evidence:sk.returned||sk.inPrompt?'log':sk.listed?'catalog':sk.here>0?'used':'disk'})
+  })
+  const loadedSkills=pickedSkills.filter(x=>x.returned||x.inPrompt).sort(byScope)
+  const restSkills=pickedSkills.filter(x=>!(x.returned||x.inPrompt))
+  let skillCatalogAttached=false
+  if(loadedSkills.length){
+    const rawIndices=skillCatalog!=null?[skillCatalog]:[]
+    if(rawIndices.length)skillCatalogAttached=true
+    groups.push({id:'skills-loaded',cat:'skills',groupAxis:'loaded',axisId:'loaded',title:L('Навыки, загруженные в чат','Skills loaded in chat'),items:loadedSkills,defaultCollapsed:false,loadedHighlight:true,rawIndices})
+  }
+  const skillTitles={
+    user:L('Пользовательские навыки','User-defined skills'),
+    external:L('Внешние навыки (плагины)','External skills (plugins)'),
+    builtin:L('Встроенные навыки','Built-in skills'),
+    unknown:L('Навыки без источника','Skills of unknown origin')
+  }
+  for(const id of ['user','external','builtin','unknown']){
+    const items=restSkills.filter(x=>sourceOf(x)===id).sort(byScope)
+    if(!items.length)continue
+    const rawIndices=!skillCatalogAttached&&skillCatalog!=null?[skillCatalog]:[]
+    if(rawIndices.length)skillCatalogAttached=true
+    groups.push({id:'skills-'+id,cat:'skills',groupAxis:'source',axisId:id,title:skillTitles[id],items,defaultCollapsed:items.length>5||id==='unknown',rawIndices})
+  }
+  if(!skillCatalogAttached&&skillCatalog!=null){
+    groups.push({id:'skills-catalog',cat:'skills',groupAxis:'source',axisId:'mixed',title:L('Каталог навыков','Skills catalog'),items:[{...insts[skillCatalog],instIdx:skillCatalog}],defaultCollapsed:false,rawIndices:[]})
+  }
+
+  // 4. Hooks (grouped by source)
+  const pickedHooks=[]
+  const seenHookPaths=new Set(),seenHookNames=new Set()
+  ;(inv.hooks||[]).forEach((h,i)=>{
+    if(!picked(h))return
+    if(h.path)seenHookPaths.add(normPath(h.path))
+    seenHookNames.add(String(h.name||'').toLowerCase())
+    pickedHooks.push({...h,invCat:'hooks',invIdx:i,evidence:h.inPrompt?'log':h.here>0?'used':'disk'})
+  })
+  for(const hi of hookInsts){
+    if(hi.filePath&&seenHookPaths.has(normPath(hi.filePath)))continue
+    if(!hi.filePath&&seenHookNames.has(String(hi.name||'').toLowerCase()))continue
+    pickedHooks.push({...hi})
+  }
+  const hookTitles={
+    external:L('Внешние хуки','External hooks'),
+    user:L('Пользовательские хуки','User-defined hooks'),
+    builtin:L('Встроенные хуки','Built-in hooks'),
+    unknown:L('Хуки без источника','Hooks of unknown origin')
+  }
+  for(const id of ['external','user','builtin','unknown']){
+    const items=pickedHooks.filter(x=>sourceOf(x)===id).sort(byScope)
+    if(items.length)groups.push({id:'hooks-'+id,cat:'hooks',groupAxis:'source',axisId:id,title:hookTitles[id],items,defaultCollapsed:items.length>5||id==='unknown',rawIndices:[]})
+  }
+
+  // 5. System, memory & environment
+  if(systemInsts.length){
+    groups.push({id:'system-context',cat:'system',groupAxis:'system',axisId:'builtin',title:L('Система, память и окружение','System, memory & environment'),items:systemInsts,defaultCollapsed:false,rawIndices:[]})
+  }
+
+  // 6. Archive before compaction
+  if(archiveInsts.length){
+    groups.push({id:'archive',cat:'archive',groupAxis:'archive',axisId:'unknown',title:L('Архив до сжатия','Before compaction'),items:archiveInsts,defaultCollapsed:true,rawIndices:[]})
+  }
+
+  const totalItems=groups.reduce((s,g)=>s+g.items.length,0)
+  const usedItems=groups.reduce((s,g)=>s+g.items.filter(isUsedInSession).length,0)
+  return {hasLog,totalTokens,totalItems,usedItems,hasArchive:archiveInsts.length>0,raw:{skillCatalog,mcpCatalog,agentSchemas},groups}
+}
+
+function filterContextGroups(model,{mode='session',cat='all',source='all',scope='all',query=''}={}){
+  const q=String(query||'').trim().toLowerCase()
+  const out=[]
+  for(const g of model.groups){
+    if(cat!=='all'&&g.cat!==cat)continue
+    const items=g.items.filter(x=>(mode!=='used'||isUsedInSession(x))&&matchesAxes(x,source,scope)&&(!q||[
+      g.title,x.name,trText(x.name),x.desc,x.descEn,x.scope,trText(x.scope),
+      sourceTitle(x),scopeTitle(x),sourceDetail(x),x.path,x.filePath,x.plugin,...(x.tools||[])
+    ].join(' ').toLowerCase().includes(q)))
+    if(items.length)out.push({...g,items})
+  }
+  const filtered=mode==='used'||cat!=='all'||source!=='all'||scope!=='all'||Boolean(q)
+  const autoExpand=mode==='used'||Boolean(q)||source!=='all'||scope!=='all'||cat==='archive'||(cat!=='all'&&out.length===1)
+  return {groups:out,filtered,autoExpand}
+}
+// END_CONTEXT_MODEL
 
 const lastHtml=new WeakMap()
 function setIfChanged(el,html){
@@ -162,7 +463,11 @@ function setIfChanged(el,html){
 
 let seq=0,pending={},toastTimer,pointerDown=false,deferredSnap=null
 let sessions=[],running={},app='Antigravity',rep=null,loadErr=''
-let tab='chat',invCat='all',invQuery='',sessQuery='',instOpen=false
+let tab='chat',invCat='all',invSource='all',invScope='all',invQuery='',sessQuery=''
+let ctxMode='session',ctxCat='all',ctxSource='all',ctxScope='all',ctxQuery=''
+const ctxCollapsedOverrides=new Map()
+const collapsedInventory=new Set()
+let returnTop=0
 let expandedMsgs=new Set(),collapsedTools=new Set(),msgFilter={}
 const openCalls=new Set(), rawCalls=new Set()
 let overlay=null,dirty=false,editState=null,followApp=false,serial=0
@@ -206,10 +511,9 @@ chrome.webview.addEventListener('message',({data:m})=>{
   if(m.backendExited){toast(L('Бэкенд Prism завершился. Перезапустите приложение.','Prism backend exited. Please restart the app.'));return}
   if(m.dock!==undefined){
     lastDockRaw=m.dock
-    $('#dock').textContent=trDock(m.dock)
     followApp=m.dock!=='Свободно'
-    $('#dock').classList.toggle('on',followApp)
-    if(followApp&&m.activeApp&&m.activeApp!==app&&!dirty&&!overlay&&!$('#dlg').open)switchApp(m.activeApp)
+    renderDock()
+    if(rep&&followApp&&m.activeApp&&m.activeApp!==app&&!dirty&&!overlay&&!$('#dlg').open)switchApp(m.activeApp)
     return
   }
   const h=pending[m.seq];delete pending[m.seq]
@@ -217,6 +521,7 @@ chrome.webview.addEventListener('message',({data:m})=>{
 })
 
 function setupChromeIcons(){
+  $('#miniArrow').innerHTML=ic('chevron-down',15)
   document.querySelectorAll('span.grip').forEach(el=>el.innerHTML=ic('grip-vertical',17))
   $('#resizeGrip').innerHTML=ic('move-diagonal-2',14)
   const map={pin:'pin',wide:'maximize-2',mini:'minus',close:'x',reload:'refresh-cw'}
@@ -285,15 +590,17 @@ function renderHeader(){
     ${ic(APP_ICON[a],13)}<span>${esc(a)}</span><i class="dot ${running[a]?'live':''}"></i>
   </button>`).join(''))
 
-  const invTotal=rep?Object.values(rep.inv).reduce((s,v)=>s+v.length,0):0
+  const invTotal=rep?connectedData().reduce((s,[k])=>s+(rep.inv[k]||[]).filter(isConfiguredItem).length,0):0
+  const ctxTotal=rep?buildContextModel(rep).totalItems:0
   const sessCnt=sessions.filter(s=>s.app===app).length
   const navs=[
-    ['chat','message-square',L('Лента чата','Timeline'),rep?.messages?.filter(x=>x.text).length||''],
-    ['connected','layers',L('Подключено','Connected'),invTotal||''],
-    ['sessions','folder-open',L('Чаты','Chats'),sessCnt||'']
+    ['chat','message-square',L('Лента чата','Timeline'),L('Лента','Timeline'),rep?.messages?.filter(x=>x.text).length||''],
+    ['context','book-open-text',L('Контекст','Context'),L('Контекст','Context'),ctxTotal||''],
+    ['connected','layers',L('Подключено','Connected'),L('Подключено','Connected'),invTotal||''],
+    ['sessions','folder-open',L('Чаты','Chats'),L('Чаты','Chats'),sessCnt||'']
   ]
-  setIfChanged($('#navSeg'),navs.map(([id,ico,lbl,cnt])=>`<button class="seg-btn ${tab===id&&!overlay?'active':''}" data-nav="${id}">
-    ${ic(ico,14)}<span>${lbl}</span>${cnt!==''?`<span class="seg-cnt">${cnt}</span>`:''}
+  setIfChanged($('#navSeg'),navs.map(([id,ico,lbl,shortLbl,cnt])=>`<button class="seg-btn ${tab===id&&!overlay?'active':''}" data-nav="${id}" title="${esc(lbl)}">
+    ${ic(ico,14)}<span class="tab-full">${lbl}</span><span class="tab-short">${shortLbl}</span>${cnt!==''?`<span class="seg-cnt">${cnt}</span>`:''}
   </button>`).join(''))
 
   $('#cwdFoot').textContent=rep?.cwd?rep.cwd:`${app} · ${L('глобальная конфигурация','global configuration')}`
@@ -379,11 +686,11 @@ function renderContextHero(){
       </div>
     </div>
     <div class="ctx-grid">
-      <div class="ctx-cell" title="${L('Оценка базовых инструкций, навыков и схем инструментов в контексте.','Estimated base instructions, skills catalog, and tool schemas in context.')}">
-        <div class="ctx-cell-lbl"><i class="sw" style="background:#2563eb"></i>${L('Инструкции','Instructions')}</div>
+      <button type="button" class="ctx-cell ctx-cell-btn" data-open-ctx="1" title="${L('Открыть вкладку «Контекст»: все инструкции, правила, навыки и инструменты этой сессии.','Open Context tab: all instructions, rules, skills, and tools picked up by this session.')}">
+        <div class="ctx-cell-lbl"><i class="sw" style="background:#2563eb"></i>${L('Инструкции','Instructions')}<span class="ctx-cell-go">${ic('arrow-up-right',12)}</span></div>
         <div class="ctx-cell-val">${base?'≈'+shortTok(base):'—'}</div>
-        <div class="ctx-cell-sub">${base?basePct+'% · '+L('база','base'):L('нет оценки','no estimate')}</div>
-      </div>
+        <div class="ctx-cell-sub">${base?basePct+'% · '+L('база','base'):L('подробнее','details')}</div>
+      </button>
       <div class="ctx-cell" title="${L('Диалог, файлы и результаты вызовов (вход за вычетом базовых инструкций).','Dialogue, files, and tool outputs (input minus base instructions).')}">
         <div class="ctx-cell-lbl"><i class="sw" style="background:${chatStroke}"></i>${L('Диалог и файлы','Chat & files')}</div>
         <div class="ctx-cell-val">${c.used!=null?(base?'≈':'')+shortTok(chatTok):'—'}</div>
@@ -408,41 +715,155 @@ function renderContextHero(){
   </div>`
 }
 
-function renderSessionInstructions(){
-  const insts=rep.instructions||[]
-  if(!insts.length)return `<div class="ctx-note">${L('Журнал не раскрывает начальный набор инструкций. Файлы на диске доступны во вкладке «Подключено».','The log does not expose initial instructions. Files on disk are available in Connected.')}</div>`
-  const instTok=insts.filter(x=>!x.historical).reduce((s,x)=>s+(x.tokens||0),0)
-  const placed=new Set()
-  const take=fn=>insts.filter((x,i)=>{if(placed.has(i)||!fn(x))return false;placed.add(i);return true})
-  const buckets=[
-    [L('Глобальные инструкции','Global instructions'),take(x=>x.kind==='rule'&&x.ruleScope==='global')],
-    [L('Инструкции проекта','Project instructions'),take(x=>x.kind==='rule'&&x.ruleScope==='project')],
-    [L('Правила плагинов','Plugin rules'),take(x=>x.kind==='rule'&&x.ruleScope==='plugin')],
-    [L('Навыки и MCP','Skills & MCP'),take(x=>['catalog','schema','skill','mcp'].includes(x.kind))],
-    [L('Хуки','Hooks'),take(x=>x.kind==='hook')],
-    [L('Системный контекст харнесса','Harness system context'),take(()=>true)]
-  ].filter(([,arr])=>arr.length)
+function ctxGroupHeader(g){
+  if(g.loadedHighlight)return `<span class="source-heading origin-loaded">${ic('circle-check',15)}${esc(g.title)}<span>${g.items.length}</span></span>`
+  if(g.cat==='archive')return `<span class="source-heading origin-unknown">${ic('archive',15)}${esc(g.title)}<span>${g.items.length}</span></span>`
+  if(g.cat==='system')return `<span class="source-heading origin-builtin">${ic('cpu',15)}${esc(g.title)}<span>${g.items.length}</span></span>`
+  return sourceHeader(g.axisId,g.title,g.items.length)
+}
 
-  return `<div class="inst-card">
-    <button class="inst-head" data-toggle-inst="1">
-      <span class="row">${ic('book-open-text',16)}<span>${L('Инструкции и контекст этой сессии','Session instructions & context')}</span><span style="font-weight:400;color:var(--sub);font-size:12px">(${insts.length}${instTok?` · ≈${shortTok(instTok)} ${L('ток.','tok.')}`:''})</span></span>
-      ${ic(instOpen?'chevron-up':'chevron-down',15)}
-    </button>
-    ${instOpen?`<div class="inst-body">${buckets.map(([lbl,arr])=>`<div class="inst-subgrp">
-      <div class="inst-sublbl">${lbl}</div>
-      ${arr.map(x=>{
-        const idx=insts.indexOf(x)
-        return `<button class="tool-row" data-inst="${idx}">
-          ${renderTile(x,'tool-ic',15)}
-          <div class="tool-main"><span class="tool-name-row"><span class="tool-name cut">${esc(trText(x.name))}</span>${originBadge(x)}</span><span class="tool-sub cut">${esc(trText(x.sub))}</span></div>
-          <div class="row" style="gap:6px;flex:none">
-            ${x.fileKey?`<span title="${L('Можно открыть и изменить файл','View or edit file on disk')}" style="color:var(--blue)">${ic('pencil',13)}</span>`:''}
-            <span class="tok-pill ${x.tokens>=3000?'hi':!x.tokens?'zero':''}">${x.tokens?`≈${num(x.tokens)} ${L('ток.','tok.')}`:'—'}</span>
-          </div>
-        </button>`
-      }).join('')}
-    </div>`).join('')}</div>`:''}
+function rawPillLabel(entry){
+  const name=trText(entry.name||'')
+  let short=name.replace(/^Инструменты:\s*|^Tools:\s*/i,'').replace(/^mcp__/i,'MCP · ')
+  if(/каталог скиллов|каталог навыков|skills catalog/i.test(short))short=L('Каталог навыков','Skills catalog')
+  else if(/каталог отложенных|deferred tools|схемы mcp|mcp server schemas/i.test(short))short=L('Каталог MCP','MCP catalog')
+  return short+(entry.tokens?` · ≈${shortTok(entry.tokens)}`:'')
+}
+
+function renderContextRow(x,g){
+  const title=trText(x.name).replace(/^Инструменты: mcp__|^Tools: mcp__/i,'MCP · ').replace(/^Каталог скиллов$/,'Каталог навыков')
+  const meta=[]
+  const detail=sourceDetail(x)
+  if(detail)meta.push(esc(detail))
+  if(x.kind==='rule'&&x.origins?.length)meta.push(esc([...new Set(x.origins.map(o=>o.projectSubpath||scopeTitle(o)))].join(', ')))
+  if(x.tokens)meta.push(`≈${shortTok(x.tokens)} ${L('ток.','tok.')}`)
+  if(x.evidence==='schema')meta.push(L('схема в журнале','logged schema'))
+  else if(x.evidence==='catalog')meta.push(L('в каталоге сессии','in session catalog'))
+  else if(x.evidence==='log')meta.push(x.historical?L('архив','archived'):L('в журнале','in log'))
+  else if(x.evidence==='estimate')meta.push(L('оценка по первому запросу','first-turn estimate'))
+  else if(x.evidence==='disk')meta.push(L('на диске','on disk'))
+  else if(x.evidence==='used')meta.push(L('вызов в журнале','logged call'))
+  if(x.returned)meta.push(`<span class="used-dot">${L('текст получен','text loaded')}</span>`)
+  if(x.inPrompt&&x.kind!=='rule')meta.push(`<span class="used-dot">${L('в сообщении','in prompt')}</span>`)
+  if(x.state==='partial')meta.push(L('частично по лимиту','truncated by limit'))
+  if(x.state==='limit')meta.push(L('за лимитом','over limit'))
+  if(x.state==='broken')meta.push(L('файл недоступен','file missing'))
+  if(x.state==='manual')meta.push(L('вручную','manual'))
+  if(x.state==='off')meta.push(`<span class="off-tag">${L('выключен','disabled')}</span>`)
+  if(x.here>0)meta.push(`<span class="used-dot">${x.kind==='rule'?L('чтений','reads'):x.kind==='hook'?L('запусков','runs'):L('вызовов','calls')}: ${x.here}</span>`)
+  if(x.failed)meta.push(`<span class="inv-errors">${L('ошибок','failed')}: ${x.failed}</span>`)
+  const jump=x.useJump||x.jump
+  if(jump)meta.push(`<button class="jump" data-jump="${esc(jump)}">${L('К событию','Jump to call')}</button>`)
+
+  let badge=''
+  if(g.groupAxis==='scope')badge=axisLabel(x,true)
+  else if(g.groupAxis==='source')badge=axisLabel(x,false)
+  else if(g.groupAxis==='loaded')badge=originBadge(x)
+  else if(g.groupAxis==='archive')badge=x.kind==='rule'?originBadge(x):axisLabel(x,true)
+  else if(x.provider&&x.provider!=='builtin')badge=axisLabel(x,true)
+
+  const filePath=x.filePath||x.path
+  const desc=x.kind==='rule'&&filePath?filePath:
+    x.invCat!=null?(x.instructionIndex!=null&&x.logOnly?L('Текст сохранён в журнале сессии','Instruction recorded in the session log'):isEn()?(x.descEn||x.desc):x.desc):
+    trText(x.sub||'')
+  const actionAttr=x.schemaIndex!=null&&!x.key?`data-inst="${x.schemaIndex}"`:x.invCat!=null?`data-inv="${x.invCat}:${x.invIdx}"`:`data-inst="${x.instIdx}"`
+  return `<div class="cat-item" role="button" tabindex="0" ${actionAttr}>
+    ${renderTile(x,'cat-logo',20)}
+    <div class="cat-body">
+      <div class="cat-name"><span>${esc(title)}</span>${badge}</div>
+      ${desc?`<div class="cat-desc">${esc(desc)}</div>`:''}
+      ${meta.length?`<div class="cat-meta">${meta.join(' · ')}</div>`:''}
+    </div>
+    <div class="cat-act"><span style="color:var(--muted)">${ic('chevron-right',16)}</span></div>
   </div>`
+}
+
+function renderContextResults(model){
+  const m=model||buildContextModel(rep)
+  const {groups,filtered,autoExpand}=filterContextGroups(m,{mode:ctxMode,cat:ctxCat,source:ctxSource,scope:ctxScope,query:ctxQuery})
+  if(!groups.length){
+    if(!rep.id&&!filtered)return `<div class="empty">${L('Выберите сессию, чтобы увидеть, что доступно и подхвачено в ней.','Select a session to see what is available and picked up in it.')}<br><button data-jump-sess="1" class="inventory-link">${L('Выбрать чат','Choose chat')}</button></div>`
+    const hasSubFilter=ctxCat!=='all'||ctxSource!=='all'||ctxScope!=='all'||Boolean(ctxQuery.trim())
+    const msg=hasSubFilter?L('Нет совпадений по выбранным фильтрам.','No matches for current filters.'):
+      ctxMode==='used'?L('В этой сессии пока нет вызовов, чтений навыков и запусков хуков.','No calls, skill reads, or hook runs recorded in this session yet.'):
+      L('Для этой сессии не найдено инструкций и подхваченных инструментов.','No instructions or picked-up tools found for this session.')
+    return `<div class="empty">${msg}${hasSubFilter?`<br><button data-clear-ctx class="inventory-link">${L('Сбросить фильтры','Clear filters')}</button>`:''}</div>`
+  }
+  const insts=rep.instructions||[]
+  return groups.map(g=>{
+    const open=ctxCollapsedOverrides.has(g.id)?!ctxCollapsedOverrides.get(g.id):(autoExpand?true:!g.defaultCollapsed)
+    const pills=(g.rawIndices||[]).filter(idx=>insts[idx]).map(idx=>{
+      const entry=insts[idx]
+      return `<button class="raw-pill" data-inst="${idx}" title="${esc(trText(entry.name)+(entry.tokens?` · ≈${num(entry.tokens)} ${L('ток.','tok.')}`:''))}">${ic('braces',12)}${esc(rawPillLabel(entry))}</button>`
+    }).join('')
+    return `<section class="cat-sec ctx-sec">
+      <div class="ctx-sec-bar">
+        <button class="cat-head" data-ctx-group="${esc(g.id)}" aria-expanded="${open}">
+          ${ctxGroupHeader(g)}${ic(open?'chevron-up':'chevron-down',14)}
+        </button>
+        ${pills?`<div class="raw-pills">${pills}</div>`:''}
+      </div>
+      ${open?`<div class="cat-grid">${g.items.map(x=>renderContextRow(x,g)).join('')}</div>`:''}
+    </section>`
+  }).join('')
+}
+
+function renderContext(){
+  const m=buildContextModel(rep)
+  if(ctxCat==='archive'&&!m.hasArchive)ctxCat='all'
+  const cats=[
+    ['all',L('Все','All')],
+    ['rules',L('Правила','Rules')],
+    ['tools',L('Инструменты','Tools')],
+    ['skills',L('Навыки','Skills')],
+    ['hooks',L('Хуки','Hooks')],
+    ['system',L('Система','System')]
+  ]
+  if(m.hasArchive)cats.push(['archive',L('Архив','Archive')])
+  function filter(id,label,choices,current){
+    return `<label class="axis-filter ${current==='all'?'':'filtered'}">
+      <span>${label}</span>
+      <select id="${id}" aria-label="${label}">
+        <option value="all">${L('Все','All')}</option>
+        ${Object.entries(choices).filter(([key])=>key!=='mixed').map(([key,[,ru,en]])=>
+          `<option value="${key}" ${key===current?'selected':''}>${L(ru,en)}</option>`).join('')}
+      </select>
+    </label>`
+  }
+  const evBadge=m.hasLog
+    ?`<span class="ctx-ev-pill log">${L('По журналу сессии','From session log')}</span>`
+    :`<span class="ctx-ev-pill disk">${L('На диске и оценка','On disk & estimate')}</span>`
+  const evHint=m.hasLog
+    ?L('Всё, что агент может использовать и что подхвачено конкретно в этой сессии.','Everything available to the agent and picked up specifically in this session.')
+    :L(`Журнал ${app} не хранит стартовый промпт: показаны подтверждённые события чата, активные файлы с диска и оценка.`,
+       `The ${app} log omits initial prompt blocks: showing confirmed chat events, active disk files, and estimate.`)
+  const modeTabs=[
+    ['session',L('В сессии','In session'),m.totalItems,evHint],
+    ['used',L('Использовано','Used'),m.usedItems,L('Вызовы, чтения навыков/правил и запуски хуков в этой сессии, включая ошибки.','Calls, skill/rule reads, and hook runs in this session, including failures.')]
+  ]
+  return `<div class="ctx-controls">
+    <div class="inv-modes">${modeTabs.map(([id,label,cnt,hint])=>`<button data-cmode="${id}" aria-pressed="${ctxMode===id}" title="${esc(hint)}">${label}<span>${cnt}</span></button>`).join('')}</div>
+    <div class="ctx-head-bar">
+      <div class="inv-info grow">
+        ${ic(APP_ICON[app],13)}
+        <button data-jump-sess="1" class="cut" title="${esc(rep.session?.title||app)}">${esc(rep.id?trText(rep.session?.title)||app:L('Выбрать чат','Choose chat'))}</button>
+      </div>
+      <div class="row" style="gap:5px;flex:none">
+        ${m.totalTokens?`<span class="tok-pill">≈${shortTok(m.totalTokens)} ${L('ток.','tok.')}</span>`:''}
+        ${evBadge}
+      </div>
+    </div>
+    <div class="row">
+      <label class="search-pill grow">${ic('search',16)}<input id="ctxSearch" type="search" aria-label="${L('Поиск по контексту','Search session context')}" placeholder="${L('Поиск инструкций, MCP, навыков…','Search rules, MCP, skills…')} · Ctrl+F" value="${esc(ctxQuery)}"></label>
+    </div>
+    <div class="axis-filters">
+      ${filter('ctxSource',L('Источник','Origin'),sources,ctxSource)}
+      ${filter('ctxScope',L('Область','Scope'),scopes,ctxScope)}
+    </div>
+    <div class="chips">${cats.map(([id,l])=>`<button class="chip ${ctxCat===id?'active':''}" aria-pressed="${ctxCat===id}" data-ccat="${id}">${l}</button>`).join('')}</div>
+  </div>
+  ${!m.hasLog&&m.totalItems&&ctxMode==='session'?`<p class="ctx-note ctx-disk-note">${esc(evHint)}</p>`:''}
+  <div id="ctxResults">${renderContextResults(m)}</div>`
 }
 
 let findOpen=false,findText='',hitIndex=0
@@ -499,10 +920,10 @@ function findStep(delta){
   if($('#findCount'))$('#findCount').textContent=hits.length?`${hitIndex+1} / ${hits.length}`:'0'
 }
 const groupInfo={
-  skill:['Навыки','Skills','sparkles'],rule:['Инструкции','Rules','book-marked'],mcp:['MCP','MCP','plug'],
-  file_read:['Чтение','Reads','scan-text'],file_edit:['Правки','Edits','file-diff'],cmd:['Команды','Commands','terminal'],
-  search:['Поиск','Search','text-search'],agent:['Субагенты','Subagents','bot-message-square'],hook:['Хуки','Hooks','webhook'],
-  plan:['План','Plan','list-checks'],compact:['Сжатие','Compaction','archive'],other:['Прочее','Other','workflow'],
+  skill:['Навыки','Skills','book-open-text'],rule:['Инструкции','Rules','book-marked'],mcp:['MCP','MCP','plug'],
+  file_read:['Чтение','Reads','file-text'],file_edit:['Правки','Edits','file-diff'],cmd:['Команды','Commands','terminal'],
+  search:['Поиск','Search','search'],agent:['Субагенты','Subagents','bot'],hook:['Хуки','Hooks','webhook'],
+  plan:['План','Plan','list-checks'],compact:['Сжатие','Compaction','archive'],other:['Прочее','Other','wrench'],
   errors:['Ошибки','Errors','circle-alert']
 }
 function groupOf(c){
@@ -539,6 +960,10 @@ function eventDetails(c,id){
   if(desc)facts[L('Назначение','Purpose')]=desc
   if(c.filePath)facts[L('Файл','File')]=c.filePath
   if(c.returnedSkills?.length)facts[L('Текст навыка','Skill text')]=c.returnedSkills.join(', ')
+  if(c.toolOrigin)facts[L('Инструмент агента','Agent tool')]=[c.tool,sourceTitle(c.toolOrigin),scopeTitle(c.toolOrigin)].filter(Boolean).join(' · ')
+  if(c.provider)facts[L('Происхождение','Origin')]=sourceTitle(c)
+  if(c.appliesTo)facts[L('Область действия','Scope')]=[scopeTitle(c),c.projectSubpath].filter(Boolean).join(' · ')
+  if(c.plugin)facts[L('Плагин','Plugin')]=c.plugin
   if(c.event&&!c.facts?.['Событие'])facts[L('Источник','Source')]=trText(c.sub)
   if(c.event&&['skill','rule','hook'].includes(c.kind)&&c.detail&&!c.facts?.['Событие'])facts[L('Фрагмент','Snippet')]=c.detail.slice(0,240)+(c.detail.length>240?'…':'')
   if(c.tool&&c.kind!=='mcp')facts[c.event?L('Тип события','Event type'):L('Инструмент','Tool')]=c.tool
@@ -649,83 +1074,127 @@ function renderChat(){
   :`<div class="empty">${L('В этой сессии пока нет сообщений пользователя. Выберите другой чат на вкладке «Чаты».','No user messages in this session yet. Pick another conversation in Chats.')}</div>`
 
   const search=findOpen?`<div class="feed-find"><input id="feedFind" aria-label="${L('Поиск по ленте','Search timeline')}" placeholder="${L('Сообщение, команда, путь или результат','Message, command, path, or output')}" value="${esc(findText)}"><span id="findCount"></span><button data-step="-1" title="${L('Назад','Previous')}">${ic('arrow-up',14)}</button><button data-step="1" title="${L('Далее','Next')}">${ic('arrow-down',14)}</button><button data-endfind="1" title="${L('Закрыть','Close')}">${ic('x',14)}</button></div>`:''
-  return search+renderSessionBanner()+renderContextHero()+renderSessionInstructions()+feedHtml
+  return search+renderSessionBanner()+renderContextHero()+feedHtml
 }
 
+function isConfiguredItem(x){
+  return Boolean(x&&!x.logOnly&&x.kind!=='tool'&&x.scope!=='В журнале модели')
+}
 function connectedData(){
-  const rGlobal=rep.inv.rules.filter(r=>(r.ruleScope||'global')==='global')
-  const rProject=rep.inv.rules.filter(r=>r.ruleScope==='project')
-  const rPlugin=rep.inv.rules.filter(r=>r.ruleScope==='plugin')
-  const rOther=rep.inv.rules.filter(r=>!['global','project','plugin'].includes(r.ruleScope||'global'))
   return [
-    ['plugins',L('Плагины','Plugins'),L('Готовые пакеты расширений: один плагин может сразу добавлять навыки, правила, хуки и MCP-серверы.','Extension packages bundling skills, rules, hooks, and MCP servers.'),rep.inv.plugins,'plugins'],
-    ['skills',L('Навыки (SKILL.md)','Skills (SKILL.md)'),L('Отдельные сценарии в файлах SKILL.md под конкретные задачи — бывают встроенными, глобальными, из проекта или внутри плагина.','Task-specific SKILL.md playbooks — built-in, global, project-level, or bundled in a plugin.'),rep.inv.skills,'skills'],
-    ['mcp',L('MCP-серверы','MCP Servers'),L('Внешние и встроенные серверы, которые дают модели инструменты (API, документацию, базы, браузер).','External and built-in servers exposing tools to the model (APIs, docs, databases, browser).'),rep.inv.mcp,'mcp'],
-    ['rules_global',L('Глобальные инструкции','Global instructions'),L('Ваши общие файлы правил (AGENTS.md, GEMINI.md, CLAUDE.md) — действуют во всех проектах.','Shared rules files (AGENTS.md, GEMINI.md, CLAUDE.md) applied across projects.'),rGlobal,'rules'],
-    ['rules_project',L('Инструкции проекта','Project instructions'),L('Файлы правил внутри папки открытого проекта — действуют только в этом проекте.','Rules files found inside the active project directory.'),rProject,'rules'],
-    ['rules_plugin',L('Правила плагинов','Plugin rules'),L('Дополнительные правила поведения, подключённые вместе с плагинами.','Additional behavior rules shipped inside installed plugins.'),[...rPlugin,...rOther],'rules'],
-    ['hooks',L('Хуки','Hooks'),L('Скрипты-перехватчики, которые срабатывают автоматически на событиях агента.','Event handlers triggered automatically during the agent lifecycle.'),rep.inv.hooks,'hooks']
+    ['rules',L('Правила','Rules')],
+    ['mcp','MCP'],
+    ['plugins',L('Плагины','Plugins')],
+    ['skills',L('Навыки','Skills')],
+    ['hooks',L('Хуки','Hooks')]
   ]
 }
-
+function inventoryGroupTitle(cat,title,id){
+  const noun=cat==='mcp'?L('MCP-серверы','MCP servers'):title
+  if(cat==='rules')return {
+    global:L('Глобальные правила','Global rules'),project:L('Правила проекта','Project rules'),
+    unknown:L('Правила с неизвестной областью действия','Rules of unknown scope')
+  }[id]
+  if(id==='unknown')return noun+L(' без установленного источника',' of unknown origin')
+  return sourceName(id)+' '+(cat==='mcp'?noun:noun.toLowerCase())
+}
 function renderConnectedResults(){
-  const cats=connectedData()
   const q=invQuery.trim().toLowerCase()
-  const sections=cats.filter(([id])=>invCat==='all'||invCat===id).map(([id,title,subtitle,arr,origKey])=>{
-    const items=arr.filter(x=>!q||[x.name,x.desc,x.descEn,x.scope,trText(x.scope),x.originLabel,x.origin,x.path,x.plugin,...(x.tools||[])].join(' ').toLowerCase().includes(q))
-    if(!items.length)return ''
-    return `<div class="cat-sec">
-      <div class="cat-head"><h3>${title}</h3><p>${subtitle}</p></div>
-      <div class="cat-grid">${items.map(x=>{
-        const idx=rep.inv[origKey].indexOf(x)
-        const canToggle=app==='Codex'&&((x.kind==='plugin'&&x.tomlKey)||(x.kind==='mcp'&&x.config))
+  const sections=[]
+  for(const [origKey,title] of connectedData()){
+    if(invCat!=='all'&&invCat!==origKey)continue
+    const arr=rep.inv[origKey]||[]
+    const rules=origKey==='rules'
+    const group=rules?scopeOf:sourceOf
+    for(const id of Object.keys(rules?scopes:sources)){
+      if(id==='mixed')continue
+      const heading=inventoryGroupTitle(origKey,title,id)
+      const items=arr.filter(x=>isConfiguredItem(x)&&group(x)===id&&matchesAxes(x,invSource,invScope)&&
+        (!q||[heading,x.name,x.desc,x.descEn,x.scope,trText(x.scope),sourceTitle(x),scopeTitle(x),sourceDetail(x),x.path,x.plugin,...(x.tools||[])].join(' ').toLowerCase().includes(q)))
+      items.sort((a,b)=>scopeOf(a).localeCompare(scopeOf(b))||(a.projectSubpath||'').localeCompare(b.projectSubpath||''))
+      if(!items.length)continue
+      const key=origKey+'-'+id
+      const open=!collapsedInventory.has(key)
+      sections.push(`<section class="cat-sec">
+        <button class="cat-head" data-group="${key}" aria-expanded="${open}">
+          ${sourceHeader(id,heading,items.length)}${ic(open?'chevron-up':'chevron-down',14)}
+        </button>
+        ${open?`<div class="cat-grid">${items.map(x=>{
+        const idx=arr.indexOf(x)
+        const canToggle=app==='Codex'&&scopeOf(x)==='global'&&((x.kind==='plugin'&&x.tomlKey)||(x.kind==='mcp'&&x.config&&!x.plugin&&sourceOf(x)==='external'))
         const on=x.state!=='off'
         const meta=[]
-        const sc=trText(String(x.scope||'').trim())
-        const ol=isEn()?(x.origin==='project'?'Project':x.origin==='builtin'?'Built-in':'Global'):String(x.originLabel||'').trim()
-        if(sc&&sc.toLowerCase()!==ol.toLowerCase())meta.push(esc(sc))
+        const detail=sourceDetail(x)
+        if(detail)meta.push(esc(detail))
+        if(x.kind==='plugin'&&x.parts){
+          if(x.parts.skills)meta.push(L('навыков ','skills ')+x.parts.skills)
+          if(x.parts.mcp)meta.push('MCP '+x.parts.mcp)
+          if(x.parts.rules)meta.push(L('правил ','rules ')+x.parts.rules)
+          if(x.parts.hooks)meta.push(L('хуков ','hooks ')+x.parts.hooks)
+        }
         if(x.tokens)meta.push(`≈${shortTok(x.tokens)} ${L('ток.','tok.')}`)
-        if(x.listed)meta.push(L('в каталоге сессии','in session catalog'))
-        if(x.returned)meta.push(L('текст в результате','text returned'))
-        if(x.inPrompt)meta.push(L('инструкция в журнале','in prompt log'))
         if(x.state==='partial')meta.push(L('частично по лимиту','truncated by limit'))
         if(x.state==='limit')meta.push(L('за лимитом','over limit'))
         if(x.state==='broken')meta.push(L('файл недоступен','file missing'))
         if(x.state==='manual')meta.push(L('вручную','manual'))
-        if(x.kind==='skill'&&!x.listed&&!x.inPrompt&&x.state==='on')meta.push(L('на диске','on disk'))
-        if(x.jump)meta.push(`<button class="jump" data-jump="${esc(x.jump)}">${L('К событию','Jump to call')}</button>`)
-        if(x.here>0)meta.push(`<span class="used-dot">${L('вызовов','calls')}: ${x.here}</span>`)
-        else if(x.recent>0)meta.push(L(`за ${rep.scanned} чат.: ${x.recent}`,`last ${rep.scanned} chats: ${x.recent}`))
+        if(x.recent>0)meta.push(L(`за ${rep.scanned} чат.: ${x.recent}`,`last ${rep.scanned} chats: ${x.recent}`))
         if(!on)meta.push(`<span class="off-tag">${L('выключен','disabled')}</span>`)
         return `<div class="cat-item" role="button" tabindex="0" data-inv="${origKey}:${idx}">
           ${renderTile(x,'cat-logo',20)}
           <div class="cat-body">
-            <div class="cat-name"><span class="cut">${esc(x.name)}</span>${originBadge(x)}</div>
-            <div class="cat-desc">${esc(isEn()?(x.descEn||x.desc):x.desc)}</div>
-            <div class="cat-meta">${meta.join(' · ')}</div>
+            <div class="cat-name"><span>${esc(x.name)}</span>${axisLabel(x,rules)}</div>
+            <div class="cat-desc">${esc(x.kind==='rule'&&x.path?x.path:isEn()?(x.descEn||x.desc):x.desc)}</div>
+            ${meta.length?`<div class="cat-meta">${meta.join(' · ')}</div>`:''}
           </div>
           <div class="cat-act">
             ${canToggle?`<button class="switch-btn ${on?'':'off'}" data-tog-kind="${esc(x.kind)}" data-tog-target="${esc(x.tomlKey||x.name)}" data-tog-next="${on?'0':'1'}">${on?L('Вкл','On'):L('Выкл','Off')}</button>`:
-              `<span style="color:var(--muted)">${ic(x.key?'chevron-right':'folder-open',16)}</span>`}
+              `<span style="color:var(--muted)">${ic('chevron-right',16)}</span>`}
           </div>
         </div>`
-      }).join('')}</div>
-    </div>`
-  }).filter(Boolean).join('')
-  return sections||`<div class="empty">${L('Ничего не найдено','Nothing found')}</div>`
+      }).join('')}</div>`:''}
+      </section>`)
+    }
+  }
+  if(sections.length)return sections.join('')
+  const filtered=invCat!=='all'||q||invSource!=='all'||invScope!=='all'
+  const empty=filtered?L('Нет совпадений по выбранным фильтрам.','No matches for current filters.'):
+    L('Подключённые компоненты не найдены.','No connected components found.')
+  return `<div class="empty">${empty}${filtered?`<br><button data-clear-inv class="inventory-link">${L('Сбросить фильтры','Clear filters')}</button>`:''}</div>`
 }
 
 function renderConnected(){
   const cats=connectedData()
-  const filterBtns=[['all',L('Все','All')],...cats.filter(c=>c[3].length>0).map(([id,t,,arr])=>[id,`${t} (${arr.length})`])]
-  if(invCat!=='all'&&!filterBtns.some(([id])=>id===invCat))invCat='all'
-  return `<div class="conn-top">
-      <h2 class="conn-title">${L('Подключено','Connected')}</h2>
-      <span class="live-pill"><i class="dot live"></i>${L('Автообновление','Live')}</span>
+  function filter(id,label,choices,current){
+    return `<label class="axis-filter ${current==='all'?'':'filtered'}">
+      <span>${label}</span>
+      <select id="${id}" aria-label="${label}">
+        <option value="all">${L('Все','All')}</option>
+        ${Object.entries(choices).filter(([key])=>key!=='mixed').map(([key,[,ru,en]])=>
+          `<option value="${key}" ${key===current?'selected':''}>${L(ru,en)}</option>`).join('')}
+      </select>
+    </label>`
+  }
+  const controls=[['all',L('Все','All')],...cats]
+  const scopeNote=rep.cwd?L('Профиль и открытый проект','Profile & open project'):L('Настройки профиля','App profile settings')
+  const scopeHint=L('Всё, что подключено и настроено в приложении в целом, включая выключенные компоненты.','Everything configured in the app overall, including disabled components.')
+  return `<div class="inventory-controls">
+    <div class="ctx-head-bar">
+      <div class="row" style="gap:6px">
+        ${ic(APP_ICON[app],14)}
+        <span class="ctx-tab-title">${L('Подключено','Connected')} · ${esc(app)}</span>
+      </div>
+      <span class="cut inv-scope-note" title="${esc(scopeHint)}">${scopeNote}</span>
     </div>
-    <label class="search-pill">${ic('search',16)}<input id="invSearch" type="search" placeholder="${L('Поиск плагинов, навыков, MCP, инструкций, хуков… (Ctrl+K)','Search plugins, skills, MCP, rules, hooks… (Ctrl+K)')}" value="${esc(invQuery)}"></label>
-    <div class="chips">${filterBtns.map(([id,l])=>`<button class="chip ${invCat===id?'active':''}" data-icat="${id}">${l}</button>`).join('')}</div>
-    <div id="invResults">${renderConnectedResults()}</div>`
+    <div class="row">
+      <label class="search-pill grow">${ic('search',16)}<input id="invSearch" type="search" aria-label="${L('Поиск','Search')}" placeholder="${L('Имя или путь','Name or path')} · Ctrl+K" value="${esc(invQuery)}"></label>
+    </div>
+    <div class="axis-filters">
+      ${filter('invSource',L('Источник','Origin'),sources,invSource)}
+      ${filter('invScope',L('Область','Scope'),scopes,invScope)}
+    </div>
+    <div class="chips">${controls.map(([id,l])=>`<button class="chip ${invCat===id?'active':''}" aria-pressed="${invCat===id}" data-icat="${id}">${l}</button>`).join('')}</div>
+  </div>
+  <div id="invResults">${renderConnectedResults()}</div>`
 }
 
 function renderSessionResults(){
@@ -753,6 +1222,13 @@ function renderSessions(){
 
 function renderOverlay(){
   const o=overlay
+  const source=o.source
+  const from=source&&source.provider&&source.kind!=='catalog'&&!(source.kind==='schema'&&source.evidence==='disk')?
+    `<div class="source-line">
+      <span>${L('Источник','Origin')} <b>${esc(sourceTitle(source))}</b></span>
+      <span>${L('Область','Scope')} <b>${esc(scopeTitle(source))}</b></span>
+      ${esc(sourceDetail(source))}
+    </div>`:''
   if(o.type==='file'){
     const f=editState
     const hasCall=Boolean(o.callDetail)
@@ -764,6 +1240,7 @@ function renderOverlay(){
         ${f.path?`<button class="btn-soft" data-reveal="${esc(f.path)}">${ic('folder-open',13)} ${L('Папка','Folder')}</button>`:''}
         ${f.path?`<button class="icon-btn" data-copy="${esc(f.path)}" title="${L('Копировать путь','Copy path')}">${ic('copy',14)}</button>`:''}
       </div>
+      ${from}
       ${hasCall?`<div class="seg" style="align-self:flex-start">
         <button class="seg-btn ${mode==='file'?'active':''}" data-ov-mode="file">${L('Файл на диске','File on disk')}</button>
         <button class="seg-btn ${mode==='call'?'active':''}" data-ov-mode="call">${L('Запись журнала','Log entry')} (≈${num(o.tokens)} ${L('ток.','tok.')})</button>
@@ -785,6 +1262,7 @@ function renderOverlay(){
       ${o.path?`<button class="btn-soft" data-reveal="${esc(o.path)}">${ic('folder-open',13)} ${L('Папка','Folder')}</button>`:''}
       <button class="btn-soft" data-copy-ov="1">${ic('copy',13)} ${L('Копировать','Copy')}</button>
     </div>
+    ${from}
     ${o.sub?`<div style="font-size:12px;color:var(--sub)">${esc(trText(o.sub))}</div>`:''}
     <pre class="codebox">${esc(o.text)}</pre>
   </div>`
@@ -798,6 +1276,7 @@ function draw(preserveScroll=false){
     return
   }
   const prevTop=preserveScroll?box.scrollTop:0
+  if(!preserveScroll)box.scrollTop=0
   const ae=preserveScroll?document.activeElement:null
   const activeId=ae?.id||null
   const selStart=ae&&'selectionStart' in ae?ae.selectionStart:null
@@ -816,11 +1295,27 @@ function draw(preserveScroll=false){
     return
   }
 
-  box.innerHTML=tab==='chat'?renderChat():tab==='connected'?renderConnected():renderSessions()
+  box.innerHTML=tab==='chat'?renderChat():tab==='context'?renderContext():tab==='connected'?renderConnected():renderSessions()
   const field=$('#feedFind')
   if(field)field.oninput=()=>{findText=field.value;hitIndex=0;findStep(0)}
+  const cs=$('#ctxSearch')
+  if(cs){
+    cs.oninput=()=>{ctxQuery=cs.value;ctxCollapsedOverrides.clear();$('#ctxResults').innerHTML=renderContextResults();box.scrollTop=0}
+    for(const id of ['ctxSource','ctxScope'])$('#'+id).onchange=e=>{
+      if(id==='ctxSource')ctxSource=e.target.value
+      else ctxScope=e.target.value
+      ctxCollapsedOverrides.clear();draw();$('#'+id).focus()
+    }
+  }
   const is=$('#invSearch')
-  if(is)is.oninput=()=>{invQuery=is.value;const r=$('#invResults');if(r)r.innerHTML=renderConnectedResults()}
+  if(is){
+    is.oninput=()=>{invQuery=is.value;collapsedInventory.clear();$('#invResults').innerHTML=renderConnectedResults();box.scrollTop=0}
+    for(const id of ['invSource','invScope'])$('#'+id).onchange=e=>{
+      if(id==='invSource')invSource=e.target.value
+      else invScope=e.target.value
+      collapsedInventory.clear();draw();$('#'+id).focus()
+    }
+  }
   const ss=$('#sessSearch')
   if(ss)ss.oninput=()=>{sessQuery=ss.value;const r=$('#sessResults');if(r)r.innerHTML=renderSessionResults()}
   if(preserveScroll){
@@ -892,13 +1387,52 @@ async function askLimit(){
 
 $('#main').addEventListener('keydown',e=>{
   if(e.key==='Enter'||e.key===' '){
-    const item=e.target.closest('.cat-item[data-inv]')
+    const item=e.target.matches('.cat-item[data-inv],.cat-item[data-inst]')&&e.target
     if(item){e.preventDefault();item.click()}
   }
 })
 
 $('#main').addEventListener('click',async e=>{
   const t=e.target
+  const cmode=t.closest('[data-cmode]')
+  if(cmode){
+    ctxMode=cmode.dataset.cmode;ctxCollapsedOverrides.clear()
+    draw()
+    if(!e.detail)$(`[data-cmode="${ctxMode}"]`)?.focus()
+    return
+  }
+  if(t.closest('[data-clear-inv]')){
+    invCat=invSource=invScope='all';invQuery='';collapsedInventory.clear();draw();return
+  }
+  if(t.closest('[data-clear-ctx]')){
+    ctxCat=ctxSource=ctxScope='all';ctxQuery='';ctxCollapsedOverrides.clear();draw();return
+  }
+  if(t.closest('[data-open-ctx]')){
+    tab='context';draw();return
+  }
+  const ccatBtn=t.closest('[data-ccat]')
+  if(ccatBtn){
+    ctxCat=ccatBtn.dataset.ccat;ctxCollapsedOverrides.clear();draw()
+    if(!e.detail)$(`[data-ccat="${ctxCat}"]`)?.focus()
+    return
+  }
+  const ctxGroup=t.closest('[data-ctx-group]')
+  if(ctxGroup){
+    const key=ctxGroup.dataset.ctxGroup
+    const isOpen=ctxGroup.getAttribute('aria-expanded')==='true'
+    ctxCollapsedOverrides.set(key,isOpen)
+    $('#ctxResults').innerHTML=renderContextResults()
+    $(`[data-ctx-group="${key}"]`)?.focus({preventScroll:true})
+    return
+  }
+  const group=t.closest('[data-group]')
+  if(group){
+    const key=group.dataset.group
+    collapsedInventory.has(key)?collapsedInventory.delete(key):collapsedInventory.add(key)
+    $('#invResults').innerHTML=renderConnectedResults()
+    $(`[data-group="${key}"]`)?.focus({preventScroll:true})
+    return
+  }
   if(t.closest('[data-endfind]')){findOpen=false;draw(true);return}
   if(t.closest('[data-step]')){findStep(+t.closest('[data-step]').dataset.step);return}
   const jump=t.closest('[data-jump]')
@@ -906,7 +1440,6 @@ $('#main').addEventListener('click',async e=>{
   if(t.closest('[data-retry]')){refresh(true);return}
   if(t.closest('[data-jump-sess]')){tab='sessions';draw();return}
   if(t.closest('[data-act="limit"]')){await askLimit();return}
-  if(t.closest('[data-toggle-inst]')){instOpen=!instOpen;draw(true);return}
 
   const faBtn=t.closest('[data-fold-all]')
   if(faBtn){
@@ -928,8 +1461,9 @@ $('#main').addEventListener('click',async e=>{
   if(instBtn){
     const x=rep.instructions?.[+instBtn.dataset.inst]
     if(!x)return
-    if(x.fileKey)await openFileOverlay(x.fileKey,x.name,{mode:'call',callDetail:x.text,tokens:x.tokens})
-    else{overlay={type:'text',title:x.name,sub:`${trText(x.sub)} · ≈${num(x.tokens)} ${L('токенов','tokens')}`,text:x.text||L('Нет содержимого','No content'),path:x.filePath};draw()}
+    returnTop=$('#main').scrollTop
+    if(x.fileKey)await openFileOverlay(x.fileKey,x.name,x.evidence==='log'?{mode:'call',callDetail:x.text,tokens:x.tokens,source:x}:{source:x})
+    else{overlay={type:'text',title:x.name,source:x,sub:`${trText(x.sub)} · ≈${num(x.tokens)} ${L('токенов','tokens')}`,text:x.text||L('Нет содержимого','No content'),path:x.filePath};draw()}
     return
   }
 
@@ -960,7 +1494,7 @@ $('#main').addEventListener('click',async e=>{
     const [mi,ci]=id.split(':').map(Number)
     const c=rep.messages?.[mi]?.calls?.[ci]
     if(!c)return
-    if(callBtn.dataset.openFile){await openFileOverlay(c.fileKey,c.name,{callDetail:c.detail,tokens:c.tokens});return}
+    if(callBtn.dataset.openFile){returnTop=$('#main').scrollTop;await openFileOverlay(c.fileKey,c.name,{callDetail:c.detail,tokens:c.tokens,source:c});return}
     const set=callBtn.dataset.raw?rawCalls:openCalls
     if(set.has(id)){set.delete(id);if(set===openCalls)rawCalls.delete(id)}else set.add(id)
     const el=callBtn.closest('.event-card')
@@ -987,17 +1521,30 @@ $('#main').addEventListener('click',async e=>{
     const [cat,idx]=invBtn.dataset.inv.split(':')
     const x=rep.inv[cat]?.[+idx]
     if(!x)return
-    if(x.key)await openFileOverlay(x.key,x.name)
-    else{
+    returnTop=$('#main').scrollTop
+    if(x.logOnly&&x.instructionIndex!=null){
+      const entry=rep.instructions[x.instructionIndex]
+      overlay={type:'text',title:x.name,source:x,text:entry.text,sub:entry.sub};draw();return
+    }
+    const schemaEntry=x.schemaIndex!=null?rep.instructions?.[x.schemaIndex]:null
+    if(x.key)await openFileOverlay(x.key,x.name,schemaEntry?{source:x,callDetail:schemaEntry.text,tokens:schemaEntry.tokens}:{source:x})
+    else if(schemaEntry){
+      overlay={type:'text',title:x.name,source:x,sub:`${trText(schemaEntry.sub)} · ≈${num(schemaEntry.tokens)} ${L('токенов','tokens')}`,text:schemaEntry.text,path:x.path};draw()
+    }else{
       const desc=isEn()?(x.descEn||x.desc):x.desc
-      const info=[desc,x.scope?L('Источник: ','Source: ')+trText(x.scope):'',x.tools?.length?L('Инструменты:\n• ','Tools:\n• ')+x.tools.join('\n• '):'',x.path?L('Путь: ','Path: ')+x.path:''].filter(Boolean).join('\n\n')
-      overlay={type:'text',title:x.name,sub:x.scope,text:info,path:x.path};draw()
+      const info=[desc,x.recordedPath,x.tools?.length?L('Инструменты:\n• ','Tools:\n• ')+x.tools.join('\n• '):'',x.path?L('Путь: ','Path: ')+x.path:''].filter(Boolean).join('\n\n')
+      overlay={type:'text',title:x.name,source:x,text:info,path:x.path};draw()
     }
     return
   }
 
   const icatBtn=t.closest('[data-icat]')
-  if(icatBtn){invCat=icatBtn.dataset.icat;draw(true);return}
+  if(icatBtn){
+    invCat=icatBtn.dataset.icat;collapsedInventory.clear()
+    draw()
+    if(!e.detail)$(`[data-icat="${invCat}"]`).focus()
+    return
+  }
 
   const pickBtn=t.closest('[data-pick-sess]')
   if(pickBtn){await inspectSession(pickBtn.dataset.pickSess);return}
@@ -1012,25 +1559,30 @@ $('#main').addEventListener('click',async e=>{
   if(cpBtn){host('copy:'+cpBtn.dataset.copy);toast(L('Скопировано','Copied'));return}
 
   if(t.closest('[data-copy-ov]')){host('copy:'+(overlay?.text||''));toast(L('Скопировано','Copied'));return}
-  if(t.closest('[data-close-ov]')){if(!await guardDirty())return;overlay=null;editState=null;draw();return}
+  if(t.closest('[data-close-ov]'))await closeOverlay()
 })
+
+async function closeOverlay(){
+  if(!await guardDirty())return
+  overlay=null;editState=null;draw();$('#main').scrollTop=returnTop
+}
 
 document.addEventListener('keydown',async e=>{
   if($('#dlg').open)return
   if(e.ctrlKey&&e.code==='KeyF'&&!overlay){
     e.preventDefault()
     if(tab==='chat'){findOpen=true;draw(true);$('#feedFind')?.select()}
-    else ($('#invSearch')||$('#sessSearch'))?.focus()
+    else ($('#ctxSearch')||$('#invSearch')||$('#sessSearch'))?.focus()
     return
   }
   if(e.key==='Enter'&&e.target.id==='feedFind'){e.preventDefault();findStep(e.shiftKey?-1:1);return}
   if(e.key==='Escape'&&!overlay&&findOpen){findOpen=false;draw(true);return}
-  if(e.key==='Escape'&&overlay){e.preventDefault();if(await guardDirty()){overlay=null;editState=null;draw()}}
+  if(e.key==='Escape'&&overlay){e.preventDefault();await closeOverlay()}
   else if(e.key==='F5'||(e.ctrlKey&&e.code==='KeyR')){e.preventDefault();refresh(true)}
   else if(e.ctrlKey&&e.code==='KeyK'){
     e.preventDefault()
     if(overlay)return
-    if(tab==='chat'){tab='connected';draw()}
+    if(tab==='chat'||tab==='context'){tab='connected';draw()}
     ($('#invSearch')||$('#sessSearch'))?.focus()
   }
 })
@@ -1040,7 +1592,9 @@ async function switchApp(nextApp){
   const n=++serial;deferredSnap=null
   const data=await api('inspect',{app:nextApp})
   if(n!==serial)return
-  app=data.app||nextApp;rep=data;overlay=null;editState=null;invCat='all';clearMsgState();draw()
+  app=data.app||nextApp;rep=data;overlay=null;editState=null;invCat=invSource=invScope='all';invQuery=''
+  ctxMode='session';ctxCat=ctxSource=ctxScope='all';ctxQuery='';ctxCollapsedOverrides.clear()
+  collapsedInventory.clear();clearMsgState();draw()
 }
 
 async function inspectSession(id){
@@ -1048,7 +1602,7 @@ async function inspectSession(id){
   const n=++serial;deferredSnap=null
   const data=await api('inspect',{id,app})
   if(n!==serial)return
-  rep=data;app=rep.app;tab='chat';overlay=null;editState=null;clearMsgState();draw()
+  rep=data;app=rep.app;tab='chat';overlay=null;editState=null;ctxMode='session';ctxCat=ctxSource=ctxScope='all';ctxQuery='';ctxCollapsedOverrides.clear();clearMsgState();draw()
 }
 
 async function refresh(manual=false){
@@ -1066,12 +1620,13 @@ async function refresh(manual=false){
     let nextApp=app
     if(!rep){
       const live=['Antigravity','Codex','Claude Code'].find(a=>running[a])
-      nextApp=live||(sessions[0]?.app)||'Codex'
+      nextApp=(followApp&&APP_ICON[lastDockRaw]?lastDockRaw:live)||(sessions[0]?.app)||'Codex'
     }
     const keepId=rep?.id&&sessions.some(s=>s.id===rep.id)?rep.id:''
     const data=await api('inspect',keepId?{id:keepId,app:nextApp}:{app:nextApp})
     if(n!==serial)return
     overlay=null;editState=null;rep=data;app=rep.app;draw()
+    if(!manual&&followApp&&APP_ICON[lastDockRaw]&&app!==lastDockRaw)await switchApp(lastDockRaw)
     if(manual)toast(L('Обновлено','Refreshed'))
   }catch(e){
     if(n!==serial)return

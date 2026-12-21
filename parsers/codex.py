@@ -88,6 +88,7 @@ def codex_session(path, s=None, rows=None):
                     p, ensure_ascii=False, indent=2), ts, 'hook', 'Событие хука · ' + str(p.get('status') or k))
                 c['tokens'] = 0
                 c['tool'] = k
+                c['hookId'] = str(p.get('hook_run_id') or p.get('run_id') or p.get('id') or '')
                 evidence.field(c, 'Событие', p.get('event') or p.get('hook_event_name') or k)
                 evidence.field(c, 'Состояние', p.get('status'))
                 evidence.field(c, 'Обработчик', p.get('command'))
@@ -154,11 +155,19 @@ def codex_session(path, s=None, rows=None):
                 c.get('text'), str)] if isinstance(raw_parts, list) else ([raw_parts] if isinstance(raw_parts, str) else [])
             chunks = []
             for tx in parts:
-                if '<environment_context>' in tx and not tx.lstrip().startswith('<environment_context>'):
-                    head, _, tail = tx.partition('<environment_context>')
-                    chunks += [head, '<environment_context>' + tail]
+                # Codex can split its memory summary mid-word across adjacent text parts.
+                if (p['role'] == 'developer' and chunks and chunks[-1].lstrip().startswith('## Memory')
+                        and 'MEMORY_SUMMARY BEGINS' in chunks[-1] and 'MEMORY_SUMMARY ENDS' not in chunks[-1]
+                        and not tx.lstrip().startswith('<')):
+                    chunks[-1] += tx
+                    continue
+                head, sep, tail = tx.partition('<environment_context>')
+                if head.lstrip().startswith('# AGENTS.md instructions'):
+                    chunks.extend(re.split(r'(?m)(?=^# AGENTS\.md instructions(?: for [^\r\n]+)?\r?$)', head))
                 else:
-                    chunks.append(tx)
+                    chunks.append(head)
+                if sep:
+                    chunks.append(sep+tail)
             user_texts = []
             for tx in chunks:
                 st = tx.lstrip()
@@ -209,6 +218,9 @@ def codex_session(path, s=None, rows=None):
                     s['messages'].append(dict(text=msg_txt, time=ts, ctxAfter=None, calls=[]))
         elif k in ('function_call', 'custom_tool_call'):
             name = str(p.get('name') or '')
+            namespace = str(p.get('namespace') or '')
+            if namespace.startswith('mcp__') and not name.startswith('mcp__'):
+                name = namespace+'__'+name
             val = p.get('arguments') if p.get('arguments') is not None else p.get('input')
             cid = p.get('call_id') if isinstance(p.get('call_id'), str) else ''
             val_s = val if isinstance(val, str) else json.dumps(val or '', ensure_ascii=False)
@@ -282,6 +294,9 @@ def codex_session(path, s=None, rows=None):
                     patch = literal[1]
             evidence.request(c, args, command=cmd_line, patch=patch)
             c['tool'] = name
+            c['functionName'] = name
+            if isinstance(p.get('namespace'), str):
+                c['namespace'] = p['namespace']
             if name == 'exec' and nested:
                 c['tool'] = 'exec · ' + ', '.join(dict.fromkeys(nested))
             if name == 'exec' and c['kind'] == 'tool':

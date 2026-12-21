@@ -18,10 +18,13 @@ Prism is independent of the agent vendors.
 
 ## Inspect a session
 
-Use **Ctrl+Alt+I** to show or hide Prism. Select a provider and open **Chats** (**Чаты**) to choose a conversation. **Ctrl+F** searches the timeline, including saved output previews. Enter and Shift+Enter move between matches. **Ctrl+K** opens catalog search. **F5** refreshes the report.
+Use **Ctrl+Alt+I** to show or hide Prism. Select a provider and open **Chats** (**Чаты**) to choose a conversation. **Ctrl+F** searches the current tab (including saved output previews in Timeline). Enter and Shift+Enter move between matches. **Ctrl+K** opens Connected catalog search. **F5** refreshes the report.
 
 - **Timeline** (**Лента чата**) groups events by the preceding user message. Select a row for its source and recorded output. For linked files the journal and the current file are separate views.
-- **Connected** (**Подключено**) lists configured resources with **Global**, **Project**, or **Built-in** badges. A catalog entry indicates availability. A call records a request. A matching skill header in the result indicates returned text. An explicit skill message is separate evidence of prompt content. None proves the model followed the instructions.
+- [**Context**](docs/instructions.png) (**In session / Used**) shows everything available to the agent and picked up specifically in the current session — global and project rules, external/built-in/user MCP servers and agent tools, loaded vs cataloged skills, hooks, system/memory/environment blocks, and pre-compaction archive, with raw catalog/schema previews. **Used** filters to items that were actually called, read, or triggered in this session (including failures). Disk files and estimates are marked when initial instructions are missing from the log.
+- **Connected** shows everything configured in the app overall (profile and open project settings, including disabled rules, MCP servers, plugins, skills, and hooks), recent cross-session usage, and Codex enable/disable toggles.
+- **Origin** distinguishes built-in components, external servers and plugins, and user-defined files. **Scope** shows where a component is configured, globally in the profile or in a project folder. Choose **Context → Used → Tools**, **External** and **Project** to see calls to external servers configured in that project. Ambiguous calls appear separately.
+- A catalog entry indicates availability. A call records a request. A matching skill header in the result indicates returned text. An explicit skill message is separate evidence of prompt content. None proves the model followed the instructions.
 - Use **Jump to call** (**К событию**) to jump to the first matched skill or MCP call. A name match can be ambiguous. A missing event can mean the provider omitted it.
 
 | Source | Last reported input | Tool evidence | Instructions |
@@ -37,6 +40,8 @@ Use **Ctrl+Alt+I** to show or hide Prism. Select a provider and open **Chats** (
 Click a category below a message to filter records and recalculate estimated tokens. Errors also belong to the original action category. Expand a card for recorded fields, then open its journal preview. The app extracts evidence locally without a language model. Proposed edits describe the request. Time to response can include waiting. Tool availability and output vary by provider.
 
 Drag the grip at the left of the header to move Prism. Drag a border or the bottom right corner to resize it. The free window remembers its bounds.
+
+Select **Auto-dock** and focus Codex, Antigravity or Claude Code. Prism remembers this mode and follows the active agent window. It opens beside the agent when space allows. Otherwise, click the mini bar near the top edge to expand Prism, and **−** to collapse it again. **Undock** restores the previous window position. Dragging, resizing or switching to wide mode also releases the window. Docking follows the application window. Use **Chats** to select the corresponding session if needed.
 
 ## Privacy and editing
 

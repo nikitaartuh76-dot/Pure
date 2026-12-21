@@ -251,6 +251,7 @@ def read_for_call(s, c, paths):
     elif paths:
         c.update(kind='file_read', name=clean(Path(paths[0]).name, 140), sub='Чтение файла')
     if len(paths) > 1:
+        c['readPaths'] = list(dict.fromkeys(paths))
         c.setdefault('facts', {})['Пути в запросе'] = clean('\n'.join(paths), 600)
     if len(paths) == 1:
         c['fileKey'], c['filePath'] = resolve_call_file(s, paths[0])
@@ -281,12 +282,19 @@ def command_reads(cmd):
     return list(dict.fromkeys(found))
 
 
+LINE_NUM_PREFIX = re.compile(r'(?m)^[ \t]*\d+(?::[ \t]?|→|\t)')
+
+
+def strip_line_nums(body):
+    return LINE_NUM_PREFIX.sub('', str(body or ''))
+
+
 def result(c, body, bad=False, ordered=False):
     c['ok'] = c['ok'] and not bad
     c['received'] = bool(body.strip())
     if c['kind'] == 'skill' and body and not bad:
         # A combined shell command can return just one of several requested files.
-        headers = re.findall(r'(?im)^---[ \t]*\r?\nname:\s*["\x27]?([^\s"\x27]+)', body)
+        headers = re.findall(r'(?im)^---[ \t]*\r?\nname:\s*["\x27]?([^\s"\x27]+)', strip_line_nums(body))
         matched = {norm(n) for n in headers}
         c['returnedSkills'] = [n for n in c.get('skills', [c['name']]) if norm(n) in matched]
     c['ordered'] = ordered

@@ -62,7 +62,7 @@ partial class Prism:Window {
 
  void StartMove(bool resize){
   if(resize&&mini)return;
-  if(dock){dock=false;target=IntPtr.Zero;targetAgent="";Report();}
+  if(dock)ToggleDock(false);
   ReleaseCapture();
   // WM_SYSCOMMAND: move by the caption or size from the lower right.
   SendMessage(handle,0x112,new IntPtr(resize?0xF008:0xF012),IntPtr.Zero);
@@ -125,14 +125,27 @@ partial class Prism:Window {
  }
 
  void SaveUserSize(){
-  if(!mini&&!wide&&ActualWidth>=420&&ActualHeight>=360){savedW=ActualWidth;savedH=ActualHeight;}
+  if(!dock&&!mini&&!wide&&ActualWidth>=420&&ActualHeight>=360){savedW=ActualWidth;savedH=ActualHeight;}
  }
 
  IntPtr Hook(IntPtr h,int msg,IntPtr w,IntPtr l,ref bool handled){
+  // WM_ACTIVATE supplies the preceding window when the user clicks into Prism.
+  if(msg==6&&!dock&&(w.ToInt64()&0xffff)!=0&&l!=IntPtr.Zero){
+   targetAgent=Agent(l);
+   target=targetAgent==""?IntPtr.Zero:l;
+  }
+  if(msg==0x231&&dock)ToggleDock(false);
   if(msg==0x232){SaveUserSize();RememberPanel();}
   if(msg==0x312&&w==(IntPtr)77){
    if(IsVisible&&IsActive&&!mini){paused=true;Hide();}
-   else{paused=false;manual=true;if(mini){mini=false;SizePanel();}Show();Activate();}
+   else{
+    paused=false;
+    if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
+    Show();
+    if(dock)Follow();
+    if(mini)SetMini(false);
+    Activate();
+   }
    handled=true;
   }
   return IntPtr.Zero;
@@ -153,7 +166,12 @@ partial class Prism:Window {
  }
 
  Prism(){
-  mini=false;dock=false;Title="Prism";WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.CanResize;Topmost=true;Background=Brushes.White;
+  try{dock=File.Exists(DockFile)&&File.ReadAllText(DockFile)=="auto";}
+  catch(IOException){}catch(UnauthorizedAccessException){}
+  target=GetForegroundWindow();targetAgent=Agent(target);
+  if(targetAgent=="")target=IntPtr.Zero;
+  ShowActivated=!dock;
+  Title="Prism";WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.CanResize;Topmost=!dock;Background=Brushes.White;
   chrome=new WindowChrome{CaptionHeight=0,ResizeBorderThickness=new Thickness(6),GlassFrameThickness=new Thickness(0),UseAeroCaptionButtons=false};
   WindowChrome.SetWindowChrome(this,chrome);
   var r=SystemParameters.WorkArea;Width=savedW;Height=savedH;Left=r.Right-Width-24;Top=r.Bottom-Height-32;SizePanel(true);
@@ -223,14 +241,14 @@ partial class Prism:Window {
        var cmd=b.TryGetWebMessageAsString()??"";
        if(cmd.StartsWith("copy:")){CopyClipboard(cmd.Substring(5));return;}
        switch(cmd){
-        case "dock":dock=!dock;if(!dock){target=IntPtr.Zero;targetAgent="";}last=IntPtr.Zero;paused=false;manual=false;Report();break;
+        case "dock":ToggleDock(true);break;
         case "drag":StartMove(false);break;
         case "resize":StartMove(true);break;
-        case "compact":RememberPanel();SaveUserSize();mini=true;SizePanel();break;
-        case "unfold":mini=false;SizePanel();break;
-        case "mini":if(!mini){RememberPanel();SaveUserSize();}mini=!mini;SizePanel();break;
-        case "wide":if(!mini&&!wide){RememberPanel();SaveUserSize();}wide=!wide;mini=false;SizePanel();break;
-        case "pin":Topmost=!Topmost;break;
+        case "compact":SetMini(true);break;
+        case "unfold":SetMini(false);break;
+        case "mini":SetMini(!mini);break;
+        case "wide":if(dock)ToggleDock(true);if(!mini&&!wide){RememberPanel();SaveUserSize();}wide=!wide;mini=false;SizePanel();break;
+        case "pin":if(!dock)Topmost=!Topmost;break;
         case "dirty":dirty=true;break;
         case "clean":dirty=false;break;
         case "close":Close();break;
@@ -255,7 +273,7 @@ partial class Prism:Window {
      if(closing||w.CoreWebView2==null)return;
      try{w.CoreWebView2.PostWebMessageAsJson("{\"dock\":\""+EscapeJson(label)+"\",\"activeApp\":\""+EscapeJson(ag)+"\"}");}catch{}
     };
-    v.NavigationCompleted+=(a,b)=>{pageLoaded=true;Report();StartDock();};
+    v.NavigationCompleted+=(a,b)=>{pageLoaded=true;Report();Follow();StartDock();};
     string ui=Path.Combine(root,"ui");
     string html=File.ReadAllText(Path.Combine(ui,"index.html"),Encoding.UTF8)
       .Replace("{{style}}",File.ReadAllText(Path.Combine(ui,"styles.css"),Encoding.UTF8))

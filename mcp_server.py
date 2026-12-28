@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import core  # noqa: E402
 
-SERVER_VERSION = '0.3.0'
+SERVER_VERSION = '0.3.1'
 RESOURCE_URI = 'ui://pure/inspector.html'
 RESOURCE_MIME = 'text/html;profile=mcp-app'
 VALID_APPS = ('Codex', 'Antigravity', 'Claude Code')
@@ -239,14 +239,10 @@ body.embedded .nav-bar{padding:6px 10px;gap:6px}
       document.documentElement.dataset.theme = ctx.theme;
     }}
     const dims = ctx.containerDimensions;
-    if (dims && typeof dims === 'object') {{
-      if ('height' in dims && Number.isFinite(dims.height)) {{
-        document.body.style.height = '100dvh';
-      }} else {{
-        const target = Math.max(420, Math.min(Number(dims.maxHeight) || 680, 680));
-        document.body.style.height = target + 'px';
-        rpcNotify('ui/notifications/size-changed', {{ height: target }});
-      }}
+    // A preferred inline size must never cap the contents of a taller iframe.
+    if (dims && !Number.isFinite(dims.height)) {{
+      const height = dims.maxHeight > 0 && Number.isFinite(dims.maxHeight) ? dims.maxHeight : 680;
+      rpcNotify('ui/notifications/size-changed', {{ height }});
     }}
   }}
 

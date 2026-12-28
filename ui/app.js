@@ -705,10 +705,6 @@ function renderContextHero(){
   const baseFrac=Math.min(1,base/limit)
   const chatFrac=Math.min(1-baseFrac,chatTok/limit)
 
-  const R=39,C=2*Math.PI*R
-  const baseLen=(C*baseFrac).toFixed(1)
-  const chatLen=(C*chatFrac).toFixed(1)
-  const chatOff=(-C*baseFrac).toFixed(1)
   const chatStroke=pct>=85?'#e11d48':pct>=60?'#f59e0b':'#10b981'
   const pctCls=(pct>=85?'bad':pct>=60?'warn':'')+(pct>=100?' sm':'')
   const pctText=c.pct!=null?(c.guess?'≈':'')+(c.pct>999?'>999%':c.pct+'%'):'—'
@@ -717,12 +713,23 @@ function renderContextHero(){
   return `<div class="ctx-hero full">
     <div class="ctx-top">
       <div class="ring-box" title="${L('Фиолетовый сегмент показывает известные инструкции. Второй сегмент — диалог и результаты вызовов. Пропорции приблизительны.','Purple shows known instructions. The other segment shows dialogue and tool outputs. Proportions are approximate.')}">
-        <svg viewBox="0 0 96 96">
-          <circle cx="48" cy="48" r="${R}" fill="none" stroke="var(--line)" stroke-width="8"/>
-          ${base>0?`<circle cx="48" cy="48" r="${R}" fill="none" stroke="var(--blue)" stroke-width="8" stroke-linecap="round"
-            stroke-dasharray="${baseLen} ${C.toFixed(1)}"/>`:''}
-          ${chatTok>0?`<circle cx="48" cy="48" r="${R}" fill="none" stroke="${chatStroke}" stroke-width="8" stroke-linecap="round"
-            stroke-dasharray="${chatLen} ${C.toFixed(1)}" stroke-dashoffset="${chatOff}"/>`:''}
+        <svg viewBox="0 0 96 96" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="ring-light" x1="0" y1="0" x2="1" y2=".6">
+              <stop stop-color="white" stop-opacity=".64"/>
+              <stop offset=".55" stop-color="white" stop-opacity=".04"/>
+              <stop offset="1" stop-color="white" stop-opacity=".32"/>
+            </linearGradient>
+          </defs>
+          <g transform="rotate(-90 48 48)" stroke-width="8">
+            <circle cx="48" cy="48" r="40" stroke="var(--track)"/>
+            ${baseFrac>0?`<circle cx="48" cy="48" r="40" pathLength="1" stroke="var(--blue)"
+              stroke-dasharray="${baseFrac} 1"/>`:''}
+            ${chatFrac>0?`<circle cx="48" cy="48" r="40" pathLength="1" stroke="${chatStroke}"
+              stroke-dasharray="${chatFrac} 1" stroke-dashoffset="${-baseFrac}"/>`:''}
+          </g>
+          <circle cx="48" cy="48" r="43" stroke="url(#ring-light)" stroke-width="2"/>
+          <circle cx="48" cy="48" r="36" stroke="url(#ring-light)"/>
         </svg>
         <div class="ring-center">
           <span class="ring-pct ${pctCls}">${pctText}</span>

@@ -33,16 +33,22 @@ def update(provider, enable):
     if not isinstance(group, list):
         raise ValueError(f'Unexpected event format in {path}')
     item = entries[0]
-    if (item in group) == enable:
+    # Match the exact wrapped handler installed by earlier Pure releases too.
+    owned = [item]
+    if provider == 'antigravity':
+        owned.append({'hooks': [item]})
+    if enable and item in group and not any(entry in group for entry in owned[1:]):
         return
+    updated = [entry for entry in group if entry not in owned]
     if enable:
-        group.append(item)
-        hooks[event] = group
+        updated.append(item)
+    if updated == group:
+        return
+    if updated:
+        hooks[event] = updated
         data[section] = hooks
     else:
-        group.remove(item)
-        if not group:
-            del hooks[event]
+        del hooks[event]
         if not hooks:
             del data[section]
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -6,7 +6,7 @@
 
 Pure is a Windows desktop inspector for Codex, Antigravity and Claude Code. Pick a conversation to see which tools ran after each request, inspect the recorded output and compare the session with the files on disk. The UI supports **English and Russian** (auto-detected from Windows locale, switchable anytime via the **EN / RU** button). The screenshots below use fictional data.
 
-<img src="docs/chat.png" width="420" alt="Conversation, token estimates and a skill read"> <img src="docs/connected.png" width="420" alt="Installed tools and links to the timeline">
+<img src="docs/chat.png" width="420" alt="Conversation and context usage in dark mode"> <img src="docs/connected.png" width="420" alt="Connected tools in light mode">
 
 Pure is independent of the agent vendors.
 

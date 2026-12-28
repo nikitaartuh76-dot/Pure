@@ -1,14 +1,14 @@
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    python -B -c @"
+    @'
 import json, shutil, zipfile
 from pathlib import Path
 
 root = Path('.').resolve()
 dist = root / 'dist'
 dist.mkdir(parents=True, exist_ok=True)
-version = '0.3.0'
+version = '0.3.1'
 
 runtime_files = [
     'mcp_server.py', 'core.py', 'harness.py', 'session_event.py', 'ru_desc.py', 'icon_resolver.py',
@@ -157,7 +157,7 @@ write_json(mcpb_stage / 'manifest.json', {
 zip_dir(mcpb_stage, dist / 'Pure.mcpb')
 shutil.rmtree(mcpb_stage)
 print('Built Pure-Codex-Plugin.zip, Pure-Antigravity-Plugin.zip, Pure.mcpb')
-"@
+'@ | python -B -X utf8 -
     if ($LASTEXITCODE -ne 0) { throw "MCP packaging failed" }
 } finally {
     Pop-Location

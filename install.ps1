@@ -131,7 +131,7 @@ Start-Process -FilePath $psExe -ArgumentList '-NoProfile','-WindowStyle','Hidden
     $regKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pure'
     New-Item -Path $regKey -Force | Out-Null
     Set-ItemProperty $regKey -Name DisplayName -Value 'Pure — Инспектор контекста ИИ-агентов'
-    Set-ItemProperty $regKey -Name DisplayVersion -Value '0.3.0'
+    Set-ItemProperty $regKey -Name DisplayVersion -Value '0.3.1'
     Set-ItemProperty $regKey -Name Publisher -Value 'Pure'
     Set-ItemProperty $regKey -Name InstallLocation -Value $installDir
     Set-ItemProperty $regKey -Name DisplayIcon -Value "`"$exePath`",0"

@@ -1,3 +1,3 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
-  <path fill-rule="evenodd" d="M12 1 23 11.5 12 23 1 11.5ZM12 5Q13 11 19 11.5Q13 12 12 19Q11 12 5 11.5Q11 11 12 5Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="25 9 77 77" fill="currentColor">
+  <path fill-rule="evenodd" d="M34 83V37C34 18 47 11 63 11C82 11 93 21 93 37C93 53 81 63 64 63H53V66Q53 81 34 83ZM53 47V38Q53 27 64 27C78 27 78 47 64 47Z"/>
 </svg>

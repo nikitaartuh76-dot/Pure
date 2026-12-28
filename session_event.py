@@ -48,10 +48,10 @@ def config(provider):
     if re.search(r'[^a-zA-Z0-9_./: -]', exe + script):
         raise ValueError('Use a simple installation path for shell hooks')
     command = f'"{exe}" -I -B "{script}" {provider}'
-    group = [{'hooks': [{'type': 'command', 'command': command, 'timeout': 5}]}]
+    handler = {'type': 'command', 'command': command, 'timeout': 5}
     if provider == 'antigravity':
-        return {'pure-session': {'PreInvocation': group}}
-    return {'hooks': {'UserPromptSubmit': group}}
+        return {'pure-session': {'PreInvocation': [handler]}}
+    return {'hooks': {'UserPromptSubmit': [{'hooks': [handler]}]}}
 
 
 if __name__ == '__main__':

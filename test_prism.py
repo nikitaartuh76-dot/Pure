@@ -1,4 +1,4 @@
-"""Regression & security self-check for Prism."""
+"""Regression & security self-check for Pure."""
 import json
 import re
 import subprocess
@@ -11,6 +11,35 @@ sys.path.insert(0, str(ROOT))
 import icon_resolver
 import harness
 import core
+import session_event
+from unittest.mock import patch
+
+
+def check_session_follow():
+    with tempfile.TemporaryDirectory() as td, patch.object(core, 'APPDATA', Path(td)), patch.object(core, 'sessions', {}):
+        folder = Path(td)
+        first, second, old = [f'{n:08d}-1111-4111-8111-111111111111' for n in range(3)]
+        for key, ts in [(old, 1), (first, 30), (second, 60)]:
+            core.sessions[key] = dict(app='Codex', id=key, time=ts, path=key)
+        q = dict(app='Codex', id=first, follow=True)
+        assert core.select_session(q) == (core.sessions[second], 'recent')
+        core.sessions[first]['time'] = 59
+        assert core.select_session(q) == (core.sessions[first], 'ambiguous')
+        assert core.select_session(dict(q, id=old))[0]['id'] == second
+        for provider, app in session_event.PROVIDERS.items():
+            session_event.publish(folder, provider, dict(session_id=second, conversationId=second, prompt='secret'))
+            assert session_event.latest(folder, app) == second
+            assert set(json.loads((folder / (app+'.event')).read_text())) == {'id', 'time'}
+        assert core.select_session(q) == (core.sessions[second], 'event')
+        assert core.select_session(dict(q, follow=False)) == (core.sessions[first], 'pinned')
+        assert core.select_session(dict(q, app='Claude Code', follow=False))[0] is None
+        session_event.publish(folder, 'codex', dict(session_id='../invalid'))
+        assert session_event.latest(folder, 'Codex') == second
+        for val in ['{', 'null', '{"id":"bad","time":0}', json.dumps(dict(id=second, time=1))]:
+            (folder/'Codex.event').write_text(val)
+            assert session_event.latest(folder, 'Codex') == ''
+        del core.sessions[first]
+        assert core.select_session(dict(q, follow=False))[0] is None
 
 
 def check_icons_integrity():
@@ -883,7 +912,135 @@ def check_context_model():
     assert "if(tab==='chat'||tab==='context'){tab='connected';draw()}" in js
 
 
+def check_mcp_server():
+    import os, mcp_server
+    # 1. Embedded HTML + JS syntax validation (both MCP bundle and IDE extension)
+    subprocess.run(['node', '--check', str(ROOT / 'ide' / 'extension.js')], check=True)
+    html = mcp_server.build_mcp_html()
+    assert '#peek' not in html and 'window.pureEmbedded = true' in html
+    m = re.search(r'<script>(.*)</script>', html, re.S)
+    assert m, 'Expected inline script in MCP HTML'
+    subprocess.run(['node', '--check', '-'], input=m.group(1).encode('utf-8'), check=True)
+
+    # 2. Isolated filesystem test with real journals for Codex + Antigravity
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        chome = tmp / '.codex'
+        ahome = tmp / '.gemini' / 'antigravity'
+        sdir = chome / 'sessions' / '2026' / '12' / '28'
+        sdir.mkdir(parents=True)
+        tid1 = '11111111-1111-4111-8111-111111111111'
+        tid2 = '22222222-2222-4222-8222-222222222222'
+        agy_id = '33333333-3333-4333-8333-333333333333'
+        for idx, tid in enumerate((tid1, tid2), 1):
+            rows = [
+                {'timestamp': '2026-12-28T09:00:00Z', 'type': 'session_meta', 'payload': {'id': tid, 'cwd': str(tmp), 'source': 'vscode'}},
+                {'timestamp': '2026-12-28T09:00:01Z', 'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': f'SECRET_PROMPT_{idx}'}},
+                {'timestamp': '2026-12-28T09:00:02Z', 'type': 'event_msg', 'payload': {'type': 'token_count', 'info': {'model_context_window': 100000, 'last_token_usage': {'input_tokens': idx * 15000}}}},
+            ]
+            (sdir / f'rollout-{tid}.jsonl').write_text('\n'.join(json.dumps(r) for r in rows) + '\n', encoding='utf-8')
+        agy_log = ahome / 'brain' / agy_id / '.system_generated' / 'logs'
+        agy_log.mkdir(parents=True)
+        (agy_log / 'transcript.jsonl').write_text(
+            json.dumps({'type': 'USER_INPUT', 'content': '<USER_REQUEST>\nAGY_SECRET\n</USER_REQUEST>'}) + '\n',
+            encoding='utf-8',
+        )
+
+        env = os.environ.copy()
+        env.update({
+            'HOME': str(tmp), 'USERPROFILE': str(tmp), 'LOCALAPPDATA': str(tmp / 'local'),
+            'APPDATA': str(tmp / 'roaming'), 'CODEX_HOME': str(chome),
+            'GEMINI_CONFIG_DIR': str(tmp / '.gemini' / 'config'),
+            'CLAUDE_CONFIG_DIR': str(tmp / '.claude'),
+        })
+        proc = subprocess.Popen(
+            [sys.executable, '-I', '-B', '-u', '-X', 'utf8', str(ROOT / 'mcp_server.py'), '--app', 'Codex'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+        )
+
+        def rpc_call(req_id, method, params=None):
+            payload = {'jsonrpc': '2.0', 'id': req_id, 'method': method}
+            if params is not None:
+                payload['params'] = params
+            proc.stdin.write((json.dumps(payload) + '\n').encode('utf-8'))
+            proc.stdin.flush()
+            line = proc.stdout.readline()
+            assert line, proc.stderr.read().decode('utf-8', errors='replace')
+            return json.loads(line.decode('utf-8'))
+
+        try:
+            init = rpc_call(1, 'initialize', {
+                'protocolVersion': '2025-11-25',
+                'capabilities': {'extensions': {'io.modelcontextprotocol/ui': {'mimeTypes': ['text/html;profile=mcp-app']}}},
+                'clientInfo': {'name': 'codex-desktop', 'version': '1.0'},
+            })['result']
+            assert init['capabilities']['extensions']['io.modelcontextprotocol/ui']['mimeTypes'] == ['text/html;profile=mcp-app']
+
+            tools = rpc_call(2, 'tools/list')['result']['tools']
+            by_name = {t['name']: t for t in tools}
+            assert set(by_name) == {'pure_inspector', 'pure_ui_rpc'}
+            insp_meta = by_name['pure_inspector']['_meta']
+            assert insp_meta['ui']['resourceUri'] == 'ui://pure/inspector.html'
+            assert insp_meta['openai/ui']['entrypoints'] == [{'type': 'thread'}]
+            assert insp_meta['com.google.antigravity/ui']['entrypoints'] == [{'type': 'aux_pane', 'title': 'Pure', 'tabKey': 'resourceUri'}]
+            assert by_name['pure_ui_rpc']['_meta']['ui']['visibility'] == ['app']
+
+            res_list = rpc_call(3, 'resources/list')['result']['resources']
+            assert res_list[0]['uri'] == 'ui://pure/inspector.html' and res_list[0]['mimeType'] == 'text/html;profile=mcp-app'
+            res_read = rpc_call(4, 'resources/read', {'uri': 'ui://pure/inspector.html'})['result']['contents'][0]
+            assert res_read['mimeType'] == 'text/html;profile=mcp-app' and 'pureBridge' in res_read['text']
+
+            # Unbound / anonymous session or foreign-app ID -> threadId == '', no fallback to latest journal
+            for rid, bad_meta in [(5, {'openai/session': 'anon_xyz'}), (6, {'threadId': agy_id}), (7, {})]:
+                unb = rpc_call(rid, 'tools/call', {'name': 'pure_inspector', 'arguments': {}, '_meta': bad_meta})['result']
+                model_visible = json.dumps({'c': unb['content'], 's': unb.get('structuredContent')})
+                assert 'SECRET_PROMPT' not in model_visible and 'token' not in model_visible and str(tmp) not in model_visible
+                assert unb['_meta']['pure']['threadId'] == ''
+
+            tok_unbound = unb['_meta']['pure']['token']
+            lst_unbound = rpc_call(8, 'tools/call', {'name': 'pure_ui_rpc', 'arguments': {'token': tok_unbound, 'op': 'list'}})['result']
+            assert 'SECRET_PROMPT' not in json.dumps(lst_unbound['content'])
+            sess_unbound = lst_unbound['_meta']['pure']['result']['sessions']
+            assert {s['id'] for s in sess_unbound} == {tid1, tid2}
+            assert all(s['app'] == 'Codex' and 'path' not in s for s in sess_unbound)
+
+            empty_insp = rpc_call(9, 'tools/call', {'name': 'pure_ui_rpc', 'arguments': {'token': tok_unbound, 'op': 'inspect', 'id': ''}})['result']
+            assert empty_insp['_meta']['pure']['result']['id'] == ''
+            assert empty_insp['_meta']['pure']['result']['messages'] == []
+
+            # Foreign-app session ID rejected on inspect
+            foreign = rpc_call(10, 'tools/call', {'name': 'pure_ui_rpc', 'arguments': {'token': tok_unbound, 'op': 'inspect', 'id': agy_id}})['result']
+            assert foreign.get('isError') is True
+
+            # Two simultaneous open chats -> independent tokens & strict server-side thread pinning
+            c1 = rpc_call(11, 'tools/call', {'name': 'pure_inspector', 'arguments': {}, '_meta': {'threadId': tid1}})['result']['_meta']['pure']
+            c2 = rpc_call(12, 'tools/call', {'name': 'pure_inspector', 'arguments': {}, '_meta': {'threadId': tid2}})['result']['_meta']['pure']
+            assert c1['threadId'] == tid1 and c2['threadId'] == tid2 and c1['token'] != c2['token']
+
+            s1 = rpc_call(13, 'tools/call', {'name': 'pure_ui_rpc', 'arguments': {'token': c1['token'], 'op': 'inspect', 'id': tid2}})['result']['_meta']['pure']['result']
+            s2 = rpc_call(14, 'tools/call', {'name': 'pure_ui_rpc', 'arguments': {'token': c2['token'], 'op': 'inspect', 'id': tid1}})['result']['_meta']['pure']['result']
+            assert s1['id'] == tid1 and s1['ctx']['used'] == 15000
+            assert s2['id'] == tid2 and s2['ctx']['used'] == 30000
+            l1 = rpc_call(15, 'tools/call', {'name': 'pure_ui_rpc', 'arguments': {'token': c1['token'], 'op': 'list'}})['result']['_meta']['pure']['result']['sessions']
+            assert [x['id'] for x in l1] == [tid1]
+
+            # Invalid token & forbidden ops rejected
+            assert rpc_call(16, 'tools/call', {'name': 'pure_ui_rpc', 'arguments': {'token': 'forged', 'op': 'list'}})['result'].get('isError') is True
+            for bad_op in ('read', 'save', 'toggle', 'reveal', 'set_limit', 'set_lang'):
+                assert rpc_call(17, 'tools/call', {'name': 'pure_ui_rpc', 'arguments': {'token': c1['token'], 'op': bad_op}})['result'].get('isError') is True
+
+            assert proc.stderr.read(0) == b''
+        finally:
+            proc.stdin.close()
+            stderr_out = proc.stderr.read().decode('utf-8', errors='replace')
+            proc.terminate()
+            proc.wait(timeout=5)
+            assert 'SECRET_PROMPT' not in stderr_out and str(tmp) not in stderr_out
+
+
 if __name__ == '__main__':
+    check_mcp_server()
+    check_session_follow()
     check_numbered_reads_and_schema_index()
     check_context_model()
     check_inventory_views()

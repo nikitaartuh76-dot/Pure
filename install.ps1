@@ -13,7 +13,7 @@ if ($pyCmd) {
     $verOut = (& $pyCmd.Source -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)
 }
 if (-not $pyCmd -or $LASTEXITCODE -ne 0 -or $verOut -notmatch '^\d+\.\d+$') {
-    Write-Host "Для работы Prism нужен Python 3.11+." -ForegroundColor Yellow
+    Write-Host "Для работы Pure нужен Python 3.11+." -ForegroundColor Yellow
     Write-Host "Установите его командой: winget install Python.Python.3.12" -ForegroundColor Cyan
     exit 1
 }
@@ -35,39 +35,40 @@ if (-not $hasWv2) {
     Write-Host "Если окно не откроется, установите: winget install Microsoft.EdgeWebView2Runtime" -ForegroundColor Cyan
 }
 
-$installDir = Join-Path $env:LOCALAPPDATA 'Programs\Prism'
+$installDir = Join-Path $env:LOCALAPPDATA 'Programs\Pure'
 $srcDir = $null
 $tempDir = $null
 
 try {
-    if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Prism.exe'))) {
+    if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Pure.exe'))) {
         $srcDir = $PSScriptRoot
     } elseif ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'build.ps1'))) {
-        Write-Host "Собираю Prism.exe из исходников..."
+        Write-Host "Собираю Pure.exe из исходников..."
         & (Join-Path $PSScriptRoot 'build.ps1')
         $srcDir = $PSScriptRoot
     } else {
         if ($Repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
-            throw "Укажите корректный репозиторий GitHub, например: .\install.ps1 -Repo 'username/prism'"
+            throw "Укажите корректный репозиторий GitHub, например: .\install.ps1 -Repo 'username/pure'"
         }
-        $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("prism-install-" + [guid]::NewGuid().ToString('N'))
+        $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("pure-install-" + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
-        $zip = Join-Path $tempDir 'Prism-win-x64.zip'
-        $url = "https://github.com/$Repo/releases/latest/download/Prism-win-x64.zip"
-        Write-Host "Скачиваю последний релиз Prism ($url)..."
+        $zip = Join-Path $tempDir 'Pure-win-x64.zip'
+        $url = "https://github.com/$Repo/releases/latest/download/Pure-win-x64.zip"
+        Write-Host "Скачиваю последний релиз Pure ($url)..."
         Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
         Expand-Archive -LiteralPath $zip -DestinationPath $tempDir -Force
         $srcDir = $tempDir
     }
 
-    if (Get-Process -Name Prism -ErrorAction SilentlyContinue) {
-        throw 'Сохраните изменения, закройте Prism и повторите установку.'
+    if (Get-Process -Name Pure -ErrorAction SilentlyContinue) {
+        throw 'Сохраните изменения, закройте Pure и повторите установку.'
     }
 
     New-Item -ItemType Directory -Force -Path $installDir | Out-Null
     foreach ($subdir in @('ui','parsers')) { New-Item -ItemType Directory -Force -Path (Join-Path $installDir $subdir) | Out-Null }
     $files = @(
-        'Prism.exe', 'core.py', 'harness.py', 'ru_desc.py', 'icon_resolver.py', 'ui\index.html', 'ui\styles.css', 'ui\app.js',
+        'integrations.py', 'Connect-Claude.cmd',
+        'Pure.exe', 'core.py', 'mcp_server.py', 'session_event.py', 'harness.py', 'ru_desc.py', 'icon_resolver.py', 'ui\index.html', 'ui\styles.css', 'ui\app.js',
         'parsers\__init__.py', 'parsers\common.py', 'parsers\evidence.py', 'parsers\codex.py', 'parsers\claude.py', 'parsers\antigravity.py',
         'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'WebView2Loader.dll'
     )
@@ -85,51 +86,53 @@ try {
     if (Test-Path -LiteralPath $iconsDst) { Remove-Item -LiteralPath $iconsDst -Recurse -Force }
     Copy-Item -LiteralPath $iconsSrc -Destination $iconsDst -Recurse -Force
 
-    # Safe uninstaller (validates exact Prism dir, zero cmd.exe interpolation, OneDrive-safe Desktop path)
+    # Safe uninstaller (validates exact Pure dir, zero cmd.exe interpolation, OneDrive-safe Desktop path)
     $uninstallScript = @'
 $ErrorActionPreference = 'SilentlyContinue'
-$expected = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs\Prism'))
+$expected = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs\Pure'))
 $selfDir = if ($PSScriptRoot) { [System.IO.Path]::GetFullPath($PSScriptRoot) } else { '' }
-if ($selfDir -ne $expected -or -not (Test-Path -LiteralPath (Join-Path $expected 'Prism.exe'))) {
+if ($selfDir -ne $expected -or -not (Test-Path -LiteralPath (Join-Path $expected 'Pure.exe'))) {
     Write-Host "Отмена удаления: скрипт должен запускаться из $expected" -ForegroundColor Red
     exit 1
 }
-if (Get-Process -Name Prism -ErrorAction SilentlyContinue) {
+if (Get-Process -Name Pure -ErrorAction SilentlyContinue) {
     Add-Type -AssemblyName System.Windows.Forms
-    [System.Windows.Forms.MessageBox]::Show('Сохраните изменения, закройте Prism и повторите удаление.', 'Prism')
+    [System.Windows.Forms.MessageBox]::Show('Сохраните изменения, закройте Pure и повторите удаление.', 'Pure')
     exit 1
 }
-Remove-Item -LiteralPath (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Prism.lnk') -Force
-Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Prism.lnk') -Force
-Remove-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Prism' -Recurse -Force
-$env:PRISM_UNINSTALL_DIR = $expected
+& python -I -B (Join-Path $expected 'integrations.py') disable codex antigravity claude
+if (-not $?) { throw 'Failed to detach Pure hooks' }
+Remove-Item -LiteralPath (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Pure.lnk') -Force
+Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Pure.lnk') -Force
+Remove-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pure' -Recurse -Force
+$env:PURE_UNINSTALL_DIR = $expected
 $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-Start-Process -FilePath $psExe -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','Start-Sleep -Seconds 2; if ($env:PRISM_UNINSTALL_DIR -and (Test-Path -LiteralPath $env:PRISM_UNINSTALL_DIR)) { Remove-Item -LiteralPath $env:PRISM_UNINSTALL_DIR -Recurse -Force }' -WindowStyle Hidden
+Start-Process -FilePath $psExe -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command','Start-Sleep -Seconds 2; if ($env:PURE_UNINSTALL_DIR -and (Test-Path -LiteralPath $env:PURE_UNINSTALL_DIR)) { Remove-Item -LiteralPath $env:PURE_UNINSTALL_DIR -Recurse -Force }' -WindowStyle Hidden
 '@
     $uninstallPath = Join-Path $installDir 'uninstall.ps1'
     Set-Content -LiteralPath $uninstallPath -Value $uninstallScript -Encoding UTF8
 
     $wsh = New-Object -ComObject WScript.Shell
-    $exePath = Join-Path $installDir 'Prism.exe'
-    $startLnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Prism.lnk'
+    $exePath = Join-Path $installDir 'Pure.exe'
+    $startLnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Pure.lnk'
     $sc = $wsh.CreateShortcut($startLnk)
-    $sc.TargetPath = $exePath; $sc.WorkingDirectory = $installDir; $sc.Description = 'Prism — инспектор контекста и инструментов ИИ-агентов'
+    $sc.TargetPath = $exePath; $sc.WorkingDirectory = $installDir; $sc.Description = 'Pure — инспектор контекста и инструментов ИИ-агентов'
     $sc.Save()
 
     if (-not $NoDesktopShortcut) {
-        $deskLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Prism.lnk'
+        $deskLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Pure.lnk'
         $sc2 = $wsh.CreateShortcut($deskLnk)
-        $sc2.TargetPath = $exePath; $sc2.WorkingDirectory = $installDir; $sc2.Description = 'Prism — инспектор контекста ИИ-агентов'
+        $sc2.TargetPath = $exePath; $sc2.WorkingDirectory = $installDir; $sc2.Description = 'Pure — инспектор контекста ИИ-агентов'
         $sc2.Save()
     }
 
     $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $uninstCmd = "`"$psExe`" -NoProfile -ExecutionPolicy Bypass -File `"$uninstallPath`""
-    $regKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Prism'
+    $regKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pure'
     New-Item -Path $regKey -Force | Out-Null
-    Set-ItemProperty $regKey -Name DisplayName -Value 'Prism — Инспектор контекста ИИ-агентов'
-    Set-ItemProperty $regKey -Name DisplayVersion -Value '0.1.1'
-    Set-ItemProperty $regKey -Name Publisher -Value 'Prism'
+    Set-ItemProperty $regKey -Name DisplayName -Value 'Pure — Инспектор контекста ИИ-агентов'
+    Set-ItemProperty $regKey -Name DisplayVersion -Value '0.3.0'
+    Set-ItemProperty $regKey -Name Publisher -Value 'Pure'
     Set-ItemProperty $regKey -Name InstallLocation -Value $installDir
     Set-ItemProperty $regKey -Name DisplayIcon -Value "`"$exePath`",0"
     Set-ItemProperty $regKey -Name UninstallString -Value $uninstCmd
@@ -137,7 +140,7 @@ Start-Process -FilePath $psExe -ArgumentList '-NoProfile','-WindowStyle','Hidden
     Set-ItemProperty $regKey -Name NoModify -Type DWord -Value 1
     Set-ItemProperty $regKey -Name NoRepair -Type DWord -Value 1
 
-    Write-Host "Prism установлен в $installDir" -ForegroundColor Green
+    Write-Host "Pure установлен в $installDir" -ForegroundColor Green
     if (-not $NoLaunch) {
         Start-Process -FilePath $exePath -WorkingDirectory $installDir
     }

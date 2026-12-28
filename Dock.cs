@@ -3,7 +3,7 @@ using System.IO;
 using System.Text;
 using System.Runtime.InteropServices;
 using System.Windows.Threading;
-partial class Prism {
+partial class Pure {
  [StructLayout(LayoutKind.Sequential)] struct Box {public int x,y,r,b;}
  [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
@@ -12,7 +12,6 @@ partial class Prism {
  [DllImport("user32.dll")]static extern uint GetDpiForWindow(IntPtr h);
  [DllImport("user32.dll")]static extern bool SetWindowPos(IntPtr h,IntPtr z,int x,int y,int w,int height,uint flags);
  [DllImport("user32.dll")]static extern IntPtr GetAncestor(IntPtr h,uint flags);
- [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetWindowText(IntPtr h,StringBuilder sb,int max);
 
  [DllImport("kernel32.dll")]static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]static extern bool QueryFullProcessImageName(IntPtr h,uint flags,StringBuilder sb,ref uint size);
@@ -43,14 +42,12 @@ partial class Prism {
    var proc=ProcessBaseName(pid);
    switch(proc){
     case "chatgpt":case "codex":return "Codex";
-    case "antigravity":case "antigravity ide":case "antigravityide":case "agy":return "Antigravity";
+    case "antigravity":case "agy":return "Antigravity";
+    case "antigravity ide":case "antigravityide":
+     var ext=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".antigravity-ide","extensions");
+     if(Directory.Exists(ext)&&Directory.GetDirectories(ext,"pure-local.pure-inspector-*").Length>0)return "";
+     return "Antigravity";
     case "claude":return "Claude Code";
-    case "windowsterminal":case "wezterm-gui":case "conhost":
-     var sb=new StringBuilder(256);GetWindowText(h,sb,sb.Capacity);
-     var t=sb.ToString().ToLowerInvariant();
-     if(t.Contains("claude"))return "Claude Code";
-     if(t.Contains("codex"))return "Codex";
-     break;
    }
   }catch{}
   return "";
@@ -92,15 +89,14 @@ partial class Prism {
 
  // Coordinates are pixels on the target monitor. Never resize the agent.
  static Box Layout(Box agent,RECT work,double scale,bool? choice,out bool compact){
-  int gap=(int)Math.Round(10*scale),min=(int)Math.Ceiling(452*scale);
-  int right=work.R-agent.r-gap*2,left=agent.x-work.L-gap*2;
-  bool outside=Math.Max(left,right)>=min;
-  bool onLeft=outside?right<min:left>right;
-  compact=choice??!outside;
-  int w=compact?(int)(238*scale):Math.Min((int)(500*scale),outside?(onLeft?left:right):work.R-work.L-gap*2);
-  int h=compact?(int)(40*scale):Math.Min(Math.Max((int)(380*scale),agent.b-agent.y-(outside?0:(int)(168*scale))),work.B-work.T-gap*2);
-  int x=outside?(onLeft?agent.x-gap-w:agent.r+gap):(onLeft?agent.x+gap:agent.r-w-gap);
-  int y=agent.y+(outside?0:(int)(54*scale));
+  int gap=(int)Math.Round(10*scale);
+  compact=choice??true;
+  int w=Math.Min(work.R-work.L-gap*2,(int)Math.Round((compact?190:500)*scale));
+  int h=Math.Min(work.B-work.T-gap*2,compact?(int)(40*scale):
+    Math.Max((int)(380*scale),agent.b-agent.y-(int)(110*scale)));
+  // Position the panel or indicator, keeping the host's lower toolbar clear.
+  int x=agent.r-w-gap;
+  int y=compact?agent.b-h-(int)(76*scale):agent.y+(int)(54*scale);
   x=Math.Max(work.L+gap,Math.Min(x,work.R-gap-w));
   y=Math.Max(work.T+gap,Math.Min(y,work.B-gap-h));
   return new Box{x=x,y=y,r=x+w,b=y+h};
@@ -149,6 +145,7 @@ partial class Prism {
   mini=compact;
   SizePanel();
   if(dock)Follow();
+  Report();
  }
 
  void StartDock(){

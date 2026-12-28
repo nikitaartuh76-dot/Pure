@@ -28,7 +28,7 @@ try {
     $csc = Join-Path $f 'csc.exe'
     if (-not (Test-Path -LiteralPath $csc)) { throw "Не найден компилятор .NET Framework ($csc)" }
 
-    & $csc /nologo /target:winexe /platform:x64 /out:Prism.exe /win32icon:Prism.ico `
+    & $csc /nologo /target:winexe /platform:x64 /out:Pure.exe /win32icon:Pure.ico `
         /r:System.Drawing.dll `
         /r:Microsoft.Web.WebView2.Core.dll `
         /r:Microsoft.Web.WebView2.Wpf.dll `
@@ -36,10 +36,10 @@ try {
         /r:"$f\WPF\WindowsBase.dll" `
         /r:"$f\WPF\PresentationFramework.dll" `
         /r:System.Xaml.dll `
-        Prism.cs Dock.cs
+        Pure.cs Dock.cs
 
     if ($LASTEXITCODE -ne 0) { throw "Сборка завершилась с ошибкой ($LASTEXITCODE)" }
-    Write-Host "Prism.exe успешно собран."
+    Write-Host "Pure.exe успешно собран."
 } finally {
     Pop-Location
 }

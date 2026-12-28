@@ -16,6 +16,7 @@ from urllib.parse import unquote, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from harness import H, C, G, A, L, FILES, RESERVED_WIN, clean, jsonl, safe_is_file, safe_stat, text
 import harness
+import session_event
 
 APPDATA = Path(os.environ.get('LOCALAPPDATA') or H)/'PrismInspector'
 SETTINGS_FILE = APPDATA/'settings.json'
@@ -278,16 +279,38 @@ def list_sessions(include_icons=True):
     return out
 
 
-def inspect_target(q):
+def select_session(q):
+    sid = q.get('id') if isinstance(q.get('id'), str) else ''
+    app = q.get('app')
+    if not isinstance(app, str) or app not in harness.PARSE:
+        app = sessions.get(sid, {}).get('app', 'Codex')
+    current = sessions.get(sid)
+    if current and current['app'] != app:
+        current = None
+    if q.get('follow') is not True or q.get('empty'):
+        return current, 'pinned' if sid else 'recent'
+    event = sessions.get(session_event.latest(APPDATA, app))
+    if event and event['app'] == app and event.get('path'):
+        return event, 'event'
+    candidates = sorted((x for x in sessions.values() if x['app'] == app and x.get('path')),
+                        key=lambda x: x['time'], reverse=True)
+    if len(candidates) > 1 and candidates[0]['time'] - candidates[1]['time'] < 8:
+        if current and current.get('path') and candidates[0]['time'] - current['time'] < 8:
+            return current, 'ambiguous'
+        return candidates[0], 'ambiguous'
+    return candidates[0] if candidates else current, 'recent'
+
+
+def inspect_target(q, selected=None):
     if not sessions:
         list_sessions(include_icons=False)
     sid = q.get('id') if isinstance(q.get('id'), str) else ''
-    s = sessions.get(sid)
+    s, selection = selected or select_session(q)
     raw_app = q.get('app') if isinstance(q.get('app'), str) else ''
     app = s['app'] if s else (raw_app if raw_app in harness.PARSE else 'Codex')
     app_sessions = sorted((x for x in sessions.values() if x['app'] == app and x.get(
         'path')), key=lambda x: x['time'], reverse=True)
-    if not s and app_sessions and not q.get('empty'):
+    if not s and app_sessions and not q.get('empty') and not sid:
         s = app_sessions[0]
     history = [x['path'] for x in app_sessions[:15] if (
         app, x['path']) in harness.CACHE or (s and x['id'] == s['id'])]
@@ -298,7 +321,8 @@ def inspect_target(q):
     fp = rep.pop('_fp', '')
     rep['session'] = s or dict(
         id='', app=app, title='Без активного чата (только конфиг на диске)', time=0, cwd='')
-    hash_src = dict(app=rep['app'], id=rep['id'], cwd=rep['cwd'], ctx=rep['ctx'], instructions=rep['instructions'],
+    rep['selection'] = selection
+    hash_src = dict(selection=selection, app=rep['app'], id=rep['id'], cwd=rep['cwd'], ctx=rep['ctx'], instructions=rep['instructions'],
                     messages=rep['messages'], inv=rep['inv'], compactions=rep['compactions'], fp=fp)
     rep['hash'] = hashlib.sha1(json.dumps(hash_src, ensure_ascii=False,
                                sort_keys=True).encode('utf-8')).hexdigest()[:16]
@@ -581,7 +605,7 @@ def reveal(q):
     if not rp:
         raise ValueError('Путь не найден на диске')
     if not _is_allowed_reveal(rp):
-        raise ValueError('Путь вне разрешённых директорий Prism')
+        raise ValueError('Путь вне разрешённых директорий Pure')
     if rp.is_file():
         _shell_select_file(rp)
     else:
@@ -602,7 +626,7 @@ def watch_report(rep):
     paths = {str(SETTINGS_FILE), str(C/'config.toml'), str(G/'config.json'), str(L/'settings.json')}
     for group in rep['inv'].values():
         paths.update(x['path'] for x in group if x.get('path'))
-    WATCH.update(id=rep['id'], app=rep['app'], hash=rep['hash'], time=time.monotonic(),
+    WATCH.update(id=rep['id'], app=rep['app'], selection=rep['selection'], hash=rep['hash'], time=time.monotonic(),
                  paths={p: stamp(p) for p in paths}, session=stamp(rep['session'].get('path') or ''))
 
 
@@ -622,21 +646,24 @@ def warm_history(q):
 
 def poll(q):
     saved = FILES.copy()
-    if sessions and time.monotonic()-LAST_SCAN < 24 and not q.get('full'):
+    follow = q.get('follow') is True
+    event = session_event.latest(APPDATA, q.get('app')) if follow else ''
+    if sessions and time.monotonic()-LAST_SCAN < (6 if follow else 24) and not q.get('full') and not (event and event not in sessions):
         res = dict(sessions=sorted(sessions.values(), key=lambda x: (
             x['id'] == ACTIVE, x['time']), reverse=True), running=LAST_TASKS[1])
     else:
         res = list_sessions(include_icons=False)
     if q.get('overview'):
         sid = q.get('id')
-        current = sessions.get(sid)
-        if (current and WATCH.get('id') == sid and q.get('app') == WATCH.get('app')
+        current, selection = select_session(q)
+        if (current and current['id'] == sid and selection == WATCH.get('selection')
+                and WATCH.get('id') == sid and q.get('app') == WATCH.get('app')
             and q.get('hash') == WATCH.get('hash') and time.monotonic()-WATCH['time'] < 60
             and stamp(current.get('path') or '') == WATCH['session']
                 and all(stamp(p) == v for p, v in WATCH['paths'].items())):
             res['unchanged'] = True
             return res
-        snap = inspect_target(q)
+        snap = inspect_target(q, (current, selection))
         for k, v in saved.items():
             if k in FILES:
                 FILES[k] = (FILES[k][0], FILES[k][1] and v[1])

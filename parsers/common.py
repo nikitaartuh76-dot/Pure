@@ -302,5 +302,5 @@ def result(c, body, bad=False, ordered=False):
     if body:
         preview = clean(body, 16000)
         if len(preview) == 16000:
-            preview += '\n… Вывод сокращён в Prism'
+            preview += '\n… Вывод сокращён в Pure'
         c['detail'] += '\n\n── Результат ──\n' + preview

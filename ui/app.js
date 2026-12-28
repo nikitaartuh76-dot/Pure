@@ -8,7 +8,10 @@ const LOCALE=()=>lang==='en'?'en-US':'ru-RU'
 const num=n=>n==null?'—':Math.round(n).toLocaleString(LOCALE())
 const shortTok=n=>n==null?'—':n>=1000?(n/1000).toFixed(n>=10000?0:1).replace('.0','')+'k':String(n)
 const relTime=t=>{if(!t)return '';const d=typeof t==='number'?new Date(t*1000):new Date(t);return isNaN(d)?'':d.toLocaleString(LOCALE(),{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}
-const host=x=>chrome.webview.postMessage(x)
+const embedded=window.pureEmbedded===true
+const embeddedThread=embedded&&typeof window.pureThreadId==='string'?window.pureThreadId:''
+document.body.classList.toggle('embedded',embedded)
+const host=x=>{if(!embedded)chrome.webview.postMessage(x)}
 const SAFE_LOGO_RE=/^data:image\/(?:png|jpeg|webp|x-icon|svg\+xml);base64,[A-Za-z0-9+/=]+$/
 
 const FACT_KEY_EN={
@@ -121,7 +124,8 @@ function applyChromeLang(){
   $('#mini').title=L('Свернуть в мини-индикатор','Collapse to mini bar')
   $('#close').title=L('Закрыть','Close')
   $('#reload').title=L('Обновить данные (F5)','Refresh (F5)')
-  $('#miniExpand').title=L('Раскрыть Prism','Expand Prism')
+  $('#miniExpand').title=L('Открыть панель Pure','Open Pure panel')
+  renderTheme()
   $('#resizeGrip').title=L('Изменить размер окна','Resize window')
   $('#dlgCancel').textContent=L('Отмена','Cancel')
   document.querySelectorAll('#miniBar .grip').forEach(el=>el.title=L('Перетащить','Drag'))
@@ -246,6 +250,7 @@ function isUsedInSession(x){
 }
 
 function buildContextModel(rep){
+  if(!rep?.id)return {hasLog:false,totalTokens:0,totalItems:0,usedItems:0,hasArchive:false,raw:{skillCatalog:null,mcpCatalog:null,agentSchemas:[]},groups:[]}
   const insts=rep?.instructions||[]
   const inv=rep?.inv||{}
   const hasLog=insts.some(x=>x.evidence==='log')
@@ -463,7 +468,7 @@ function setIfChanged(el,html){
 
 let seq=0,pending={},toastTimer,pointerDown=false,deferredSnap=null
 let sessions=[],running={},app='Antigravity',rep=null,loadErr=''
-let tab='chat',invCat='all',invSource='all',invScope='all',invQuery='',sessQuery=''
+let tab=embedded&&!embeddedThread?'sessions':'chat',invCat='all',invSource='all',invScope='all',invQuery='',sessQuery=''
 let ctxMode='session',ctxCat='all',ctxSource='all',ctxScope='all',ctxQuery=''
 const ctxCollapsedOverrides=new Map()
 const collapsedInventory=new Set()
@@ -471,6 +476,23 @@ let returnTop=0
 let expandedMsgs=new Set(),collapsedTools=new Set(),msgFilter={}
 const openCalls=new Set(), rawCalls=new Set()
 let overlay=null,dirty=false,editState=null,followApp=false,serial=0
+let followSession=!embedded,pinnedId=embeddedThread,pendingApp=''
+const systemTheme=matchMedia('(prefers-color-scheme: dark)')
+let theme='system'
+function renderTheme(){
+  const dark=window.pureHostDark?.()??(theme==='system'?systemTheme.matches:theme==='dark')
+  document.documentElement.dataset.theme=dark?'dark':'light'
+  const label={system:L('Системная','System'),dark:L('Тёмная','Dark'),light:L('Светлая','Light')}[theme]
+  $('#theme').title=L('Тема: ','Theme: ')+label+L('. Нажмите для смены','. Click to switch')
+  $('#theme').textContent={system:'◐',light:'☀',dark:'☾'}[theme]
+}
+systemTheme.addEventListener('change',renderTheme)
+$('#theme').onclick=()=>{
+  const cycle=systemTheme.matches?['system','light','dark']:['system','dark','light']
+  theme=cycle[(cycle.indexOf(theme)+1)%cycle.length]
+  renderTheme()
+}
+renderTheme()
 
 const msgKey=(m,i)=>`${i}:${m.time||''}:${String(m.text??'').slice(0,32)}`
 function clearMsgState(){openCalls.clear();rawCalls.clear();findOpen=false;findText="";expandedMsgs.clear();collapsedTools.clear();msgFilter={}}
@@ -496,6 +518,13 @@ function toast(msg){
   toastTimer=setTimeout(()=>$('#toast').textContent='',4000)
 }
 function api(op,data={}){
+  if(embedded){
+    if(!['list','inspect','poll'].includes(op))return Promise.reject(Error(L('Только чтение','Read only')))
+    if(op!=='list'){
+      const targetId=embeddedThread||data.id||''
+      data={...data,app:window.purePreferredApp,id:targetId,empty:!targetId,follow:false}
+    }
+  }
   return new Promise((resolve,reject)=>{
     const id=++seq
     const t=setTimeout(()=>{if(pending[id]){delete pending[id];reject(Error(L('Таймаут ответа от бэкенда','Backend response timeout')))}},25000)
@@ -508,12 +537,13 @@ window.onunhandledrejection=e=>toast(e.reason?.message||String(e.reason))
 chrome.webview.addEventListener('message',({data:m})=>{
   if(!m||typeof m!=='object')return
   if(m.hidden!==undefined){hostHidden=m.hidden;return}
-  if(m.backendExited){toast(L('Бэкенд Prism завершился. Перезапустите приложение.','Prism backend exited. Please restart the app.'));return}
-  if(m.dock!==undefined){
+  if(m.backendExited){toast(L('Бэкенд Pure завершился. Перезапустите приложение.','Pure backend exited. Please restart the app.'));return}
+  if(!embedded&&m.dock!==undefined){
     lastDockRaw=m.dock
     followApp=m.dock!=='Свободно'
     renderDock()
-    if(rep&&followApp&&m.activeApp&&m.activeApp!==app&&!dirty&&!overlay&&!$('#dlg').open)switchApp(m.activeApp)
+    pendingApp=followSession&&followApp&&m.activeApp&&m.activeApp!==app?m.activeApp:''
+    if(rep&&pendingApp&&!dirty&&!overlay&&!$('#dlg').open&&!Object.keys(pending).length)switchApp(pendingApp)
     return
   }
   const h=pending[m.seq];delete pending[m.seq]
@@ -521,7 +551,8 @@ chrome.webview.addEventListener('message',({data:m})=>{
 })
 
 function setupChromeIcons(){
-  $('#miniArrow').innerHTML=ic('chevron-down',15)
+  $('#miniLogo').innerHTML=ic('pure-mark',16)
+  $('#miniArrow').innerHTML=ic('chevron-up',15)
   document.querySelectorAll('span.grip').forEach(el=>el.innerHTML=ic('grip-vertical',17))
   $('#resizeGrip').innerHTML=ic('move-diagonal-2',14)
   const map={pin:'pin',wide:'maximize-2',mini:'minus',close:'x',reload:'refresh-cw'}
@@ -544,16 +575,30 @@ for(const sel of ['header','.nav-bar','#miniBar']){
   })
 }
 $('#dock').onclick=()=>host('dock')
-$('#miniExpand').onclick=()=>host('unfold')
+$('#miniExpand').onclick=()=>host('expand')
+$('#followSession').onclick=async()=>{
+  if(embedded||!rep||overlay||dirty||$('#dlg').open)return
+  if(!followSession){
+    followSession=true
+    pinnedId=''
+    await refresh()
+  }else if(rep.id){
+    followSession=false
+    pinnedId=rep.id
+    pendingApp=''
+    ++serial;deferredSnap=null
+    renderHeader()
+  }
+}
 $('#langBtn').onclick=()=>{
   lang=lang==='ru'?'en':'ru'
   applyChromeLang()
   draw(true)
-  api('set_lang',{lang}).catch(()=>{})
+  if(!embedded)api('set_lang',{lang}).catch(()=>{})
 }
 $('#appTabs').addEventListener('click',e=>{
   const b=e.target.closest('[data-app]')
-  if(b&&b.dataset.app!==app)switchApp(b.dataset.app)
+  if(!embedded&&b&&b.dataset.app!==app)switchApp(b.dataset.app)
 })
 $('#navSeg').addEventListener('click',async e=>{
   const b=e.target.closest('[data-nav]')
@@ -584,6 +629,13 @@ async function guardDirty(){
   dirty=false;host('clean');return true
 }
 
+function sessionMode(){
+  if(!followSession)return rep?.id?L('Закреплено','Pinned'):L('Чат недоступен','Chat unavailable')
+  if(rep?.selection==='ambiguous')return L('Несколько чатов','Multiple chats')
+  if(rep?.selection==='event')return L('По событию','By event')
+  return L('По активности','By activity')
+}
+
 function renderHeader(){
   const apps=['Codex','Antigravity','Claude Code']
   setIfChanged($('#appTabs'),apps.map(a=>`<button class="app-btn ${a===app?'active':''}" title="${esc(a)}" data-app="${esc(a)}">
@@ -606,6 +658,12 @@ function renderHeader(){
   $('#cwdFoot').textContent=rep?.cwd?rep.cwd:`${app} · ${L('глобальная конфигурация','global configuration')}`
   $('#miniDot').className='dot '+(running[app]?'live':'')
   $('#miniApp').textContent=app
+  const follow=$('#followSession')
+  const title=trText(rep?.session?.title)
+  follow.disabled=!rep||!!overlay||(!rep.id&&followSession)
+  follow.setAttribute('aria-pressed',String(!followSession))
+  follow.title=(followSession?L('Закрепить чат','Pin chat'):L('Следовать за активностью','Follow activity'))+(title?' · '+title:'')
+  setIfChanged(follow,ic(followSession?'refresh-cw':'pin',12)+sessionMode())
   const pct=rep?.ctx?.pct
   $('#miniStat').textContent=pct!=null?(rep.ctx.guess?'≈':'')+(pct>999?'>999%':pct+'%'):'—'
   $('#miniStat').style.color=pct>=85?'var(--rose)':pct>=60?'var(--amber)':'var(--blue)'
@@ -658,10 +716,10 @@ function renderContextHero(){
 
   return `<div class="ctx-hero full">
     <div class="ctx-top">
-      <div class="ring-box" title="${L('Синий — оценка объёма известных инструкций, бирюзовый — диалог и результаты вызовов. Пропорции приблизительны.','Blue — estimated base instructions; green — dialogue and tool outputs. Proportions are approximate.')}">
+      <div class="ring-box" title="${L('Фиолетовый сегмент показывает известные инструкции. Второй сегмент — диалог и результаты вызовов. Пропорции приблизительны.','Purple shows known instructions. The other segment shows dialogue and tool outputs. Proportions are approximate.')}">
         <svg viewBox="0 0 96 96">
-          <circle cx="48" cy="48" r="${R}" fill="none" stroke="#e2e8f6" stroke-width="8"/>
-          ${base>0?`<circle cx="48" cy="48" r="${R}" fill="none" stroke="#2563eb" stroke-width="8" stroke-linecap="round"
+          <circle cx="48" cy="48" r="${R}" fill="none" stroke="var(--line)" stroke-width="8"/>
+          ${base>0?`<circle cx="48" cy="48" r="${R}" fill="none" stroke="var(--blue)" stroke-width="8" stroke-linecap="round"
             stroke-dasharray="${baseLen} ${C.toFixed(1)}"/>`:''}
           ${chatTok>0?`<circle cx="48" cy="48" r="${R}" fill="none" stroke="${chatStroke}" stroke-width="8" stroke-linecap="round"
             stroke-dasharray="${chatLen} ${C.toFixed(1)}" stroke-dashoffset="${chatOff}"/>`:''}
@@ -674,7 +732,7 @@ function renderContextHero(){
       <div class="ctx-summary">
         <div class="ctx-title-row">
           <div class="ctx-total" title="${esc(trText(c.limitSource||''))}">${c.used!=null?num(used):'—'} <span>${L('из','of')} ${c.guess?'≈':''}${num(limit)} ${L('токенов','tokens')}</span></div>
-          ${c.model?`<button class="pill-btn" data-act="limit">${L('Лимит','Limit')}</button>`:''}
+          ${!embedded&&c.model?`<button class="pill-btn" data-act="limit">${L('Лимит','Limit')}</button>`:''}
         </div>
         <div class="ctx-bar-wrap">
           <div class="ctx-bar">
@@ -687,7 +745,7 @@ function renderContextHero(){
     </div>
     <div class="ctx-grid">
       <button type="button" class="ctx-cell ctx-cell-btn" data-open-ctx="1" title="${L('Открыть вкладку «Контекст»: все инструкции, правила, навыки и инструменты этой сессии.','Open Context tab: all instructions, rules, skills, and tools picked up by this session.')}">
-        <div class="ctx-cell-lbl"><i class="sw" style="background:#2563eb"></i>${L('Инструкции','Instructions')}<span class="ctx-cell-go">${ic('arrow-up-right',12)}</span></div>
+        <div class="ctx-cell-lbl"><i class="sw" style="background:var(--blue)"></i>${L('Инструкции','Instructions')}<span class="ctx-cell-go">${ic('arrow-up-right',12)}</span></div>
         <div class="ctx-cell-val">${base?'≈'+shortTok(base):'—'}</div>
         <div class="ctx-cell-sub">${base?basePct+'% · '+L('база','base'):L('подробнее','details')}</div>
       </button>
@@ -980,7 +1038,7 @@ function eventDetails(c,id){
     ${diff}
     <div class="evidence-actions">
       <button data-raw="${id}" aria-expanded="${raw}">${ic('braces',14)} ${label} ${ic(raw?'chevron-up':'chevron-down',13)}</button>
-      ${c.fileKey?`<button data-open-file="${id}">${ic('file-search',14)} ${L('Файл на диске','File on disk')} ${ic('arrow-up-right',13)}</button>`:''}
+      ${!embedded&&c.fileKey?`<button data-open-file="${id}">${ic('file-search',14)} ${L('Файл на диске','File on disk')} ${ic('arrow-up-right',13)}</button>`:''}
     </div>
     ${raw?`<pre class="journal">${esc(c.detail||L('Нет текста в журнале','No log text'))}</pre>`:''}
   </div>`
@@ -1121,7 +1179,7 @@ function renderConnectedResults(){
         </button>
         ${open?`<div class="cat-grid">${items.map(x=>{
         const idx=arr.indexOf(x)
-        const canToggle=app==='Codex'&&scopeOf(x)==='global'&&((x.kind==='plugin'&&x.tomlKey)||(x.kind==='mcp'&&x.config&&!x.plugin&&sourceOf(x)==='external'))
+        const canToggle=!embedded&&app==='Codex'&&scopeOf(x)==='global'&&((x.kind==='plugin'&&x.tomlKey)||(x.kind==='mcp'&&x.config&&!x.plugin&&sourceOf(x)==='external'))
         const on=x.state!=='off'
         const meta=[]
         const detail=sourceDetail(x)
@@ -1259,7 +1317,7 @@ function renderOverlay(){
     <div class="drawer-bar">
       <button class="btn-soft" data-close-ov="1">${ic('arrow-left',14)} ${L('Назад','Back')}</button>
       <b class="grow cut" style="font-size:14.5px">${esc(trText(o.title))}</b>
-      ${o.path?`<button class="btn-soft" data-reveal="${esc(o.path)}">${ic('folder-open',13)} ${L('Папка','Folder')}</button>`:''}
+      ${!embedded&&o.path?`<button class="btn-soft" data-reveal="${esc(o.path)}">${ic('folder-open',13)} ${L('Папка','Folder')}</button>`:''}
       <button class="btn-soft" data-copy-ov="1">${ic('copy',13)} ${L('Копировать','Copy')}</button>
     </div>
     ${from}
@@ -1363,7 +1421,7 @@ async function saveEditedFile(){
     f.version=res.version;f.original=f.current;f.editing=false;dirty=false;host('clean')
     toast(L('Файл сохранён (резервная копия создана)','File saved (backup created)'))
     try{
-      const fresh=await api('inspect',{id:rep.id,app})
+      const fresh=await api('inspect',{id:rep.id,app,follow:false})
       if(n===serial)rep=fresh
     }catch{}
   }finally{
@@ -1462,7 +1520,7 @@ $('#main').addEventListener('click',async e=>{
     const x=rep.instructions?.[+instBtn.dataset.inst]
     if(!x)return
     returnTop=$('#main').scrollTop
-    if(x.fileKey)await openFileOverlay(x.fileKey,x.name,x.evidence==='log'?{mode:'call',callDetail:x.text,tokens:x.tokens,source:x}:{source:x})
+    if(!embedded&&x.fileKey)await openFileOverlay(x.fileKey,x.name,x.evidence==='log'?{mode:'call',callDetail:x.text,tokens:x.tokens,source:x}:{source:x})
     else{overlay={type:'text',title:x.name,source:x,sub:`${trText(x.sub)} · ≈${num(x.tokens)} ${L('токенов','tokens')}`,text:x.text||L('Нет содержимого','No content'),path:x.filePath};draw()}
     return
   }
@@ -1527,7 +1585,7 @@ $('#main').addEventListener('click',async e=>{
       overlay={type:'text',title:x.name,source:x,text:entry.text,sub:entry.sub};draw();return
     }
     const schemaEntry=x.schemaIndex!=null?rep.instructions?.[x.schemaIndex]:null
-    if(x.key)await openFileOverlay(x.key,x.name,schemaEntry?{source:x,callDetail:schemaEntry.text,tokens:schemaEntry.tokens}:{source:x})
+    if(!embedded&&x.key)await openFileOverlay(x.key,x.name,schemaEntry?{source:x,callDetail:schemaEntry.text,tokens:schemaEntry.tokens}:{source:x})
     else if(schemaEntry){
       overlay={type:'text',title:x.name,source:x,sub:`${trText(schemaEntry.sub)} · ≈${num(schemaEntry.tokens)} ${L('токенов','tokens')}`,text:schemaEntry.text,path:x.path};draw()
     }else{
@@ -1588,20 +1646,28 @@ document.addEventListener('keydown',async e=>{
 })
 
 async function switchApp(nextApp){
+  if(embedded)return
   if(!await guardDirty())return
   const n=++serial;deferredSnap=null
-  const data=await api('inspect',{app:nextApp})
+  const data=await api('inspect',{app:nextApp,follow:true})
   if(n!==serial)return
+  followSession=true
+  pinnedId=''
+  if(pendingApp===nextApp)pendingApp=''
   app=data.app||nextApp;rep=data;overlay=null;editState=null;invCat=invSource=invScope='all';invQuery=''
   ctxMode='session';ctxCat=ctxSource=ctxScope='all';ctxQuery='';ctxCollapsedOverrides.clear()
   collapsedInventory.clear();clearMsgState();draw()
 }
 
 async function inspectSession(id){
+  if(embedded&&!sessions.some(s=>s.id===id))return
   if(!await guardDirty())return
   const n=++serial;deferredSnap=null
-  const data=await api('inspect',{id,app})
+  const data=await api('inspect',{id,app,follow:false})
   if(n!==serial)return
+  followSession=false
+  pinnedId=id
+  pendingApp=''
   rep=data;app=rep.app;tab='chat';overlay=null;editState=null;ctxMode='session';ctxCat=ctxSource=ctxScope='all';ctxQuery='';ctxCollapsedOverrides.clear();clearMsgState();draw()
 }
 
@@ -1613,20 +1679,23 @@ async function refresh(manual=false){
     const lst=await api('list')
     if(n!==serial)return
     if(lst.icons&&!Object.keys(ICONS).length){ICONS=lst.icons;setupChromeIcons()}
-    if(lst.lang==='ru'||lst.lang==='en')lang=lst.lang
+    if((!embedded||!rep)&&(lst.lang==='ru'||lst.lang==='en'))lang=lst.lang
     applyChromeLang()
-    sessions=lst.sessions;running=lst.running;loadErr=''
+    sessions=visibleSessions(lst.sessions);running=lst.running;loadErr=''
     if(lst.error&&manual)toast(lst.error)
     let nextApp=app
     if(!rep){
       const live=['Antigravity','Codex','Claude Code'].find(a=>running[a])
       nextApp=(followApp&&APP_ICON[lastDockRaw]?lastDockRaw:live)||(sessions[0]?.app)||'Codex'
     }
-    const keepId=rep?.id&&sessions.some(s=>s.id===rep.id)?rep.id:''
-    const data=await api('inspect',keepId?{id:keepId,app:nextApp}:{app:nextApp})
+    const keepId=followSession?(rep?.id||''):pinnedId
+    if(followSession&&followApp&&APP_ICON[lastDockRaw])nextApp=lastDockRaw
+    if(!rep&&APP_ICON[window.purePreferredApp])nextApp=window.purePreferredApp
+    const data=await api('inspect',{id:embedded||nextApp===app?keepId:'',app:nextApp,follow:followSession})
     if(n!==serial)return
+    if(data.id!==rep?.id)clearMsgState()
     overlay=null;editState=null;rep=data;app=rep.app;draw()
-    if(!manual&&followApp&&APP_ICON[lastDockRaw]&&app!==lastDockRaw)await switchApp(lastDockRaw)
+    if(followSession&&followApp&&APP_ICON[lastDockRaw]&&app!==lastDockRaw&&!window.purePreferredApp)await switchApp(lastDockRaw)
     if(manual)toast(L('Обновлено','Refreshed'))
   }catch(e){
     if(n!==serial)return
@@ -1635,6 +1704,7 @@ async function refresh(manual=false){
   }
 }
 
+const visibleSessions=arr=>embeddedThread?arr.filter(s=>s.id===embeddedThread):arr
 const sessSig=arr=>arr.map(s=>`${s.id}:${s.time}:${s.title}`).join('|')
 let hostHidden=false,warmed=''
 async function warm(){
@@ -1644,14 +1714,15 @@ async function warm(){
   const data=await api('warm',{app})
   if(!data.more)warmed=key
 }
-setInterval(warm,1200)
+if(!embedded)setInterval(warm,1200)
 setInterval(async()=>{
   if(hostHidden||document.hidden||(tab==='chat'&&findOpen)||pointerDown||dirty||overlay||$('#dlg').open||Object.keys(pending).length||!rep)return
+  if(followSession&&followApp&&pendingApp&&pendingApp!==app)return switchApp(pendingApp)
   const cur=serial,curApp=app
-  const x=await api('poll',{id:rep.id,app:curApp,overview:true,full:tab==='sessions',hash:rep.hash||''})
+  const x=await api('poll',{id:followSession?rep.id:pinnedId,app:curApp,follow:followSession,overview:true,full:tab==='sessions',hash:rep.hash||''})
   if(cur!==serial||curApp!==app||dirty||overlay||(tab==='chat'&&findOpen))return
   const sessChanged=sessSig(sessions)!==sessSig(x.sessions)
-  sessions=x.sessions;running=x.running
+  sessions=visibleSessions(x.sessions);running=x.running
   if(sessChanged)warmed=''
   if(x.snapshot){
     if(pointerDown){deferredSnap={snap:x.snapshot,serial:cur,app:curApp};return}

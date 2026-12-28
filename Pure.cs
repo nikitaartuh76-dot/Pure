@@ -10,10 +10,10 @@ using System.Windows.Shell;
 using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Wpf;
 using Microsoft.Web.WebView2.Core;
-[assembly:System.Reflection.AssemblyVersion("0.1.1.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.1.1.0")]
-[assembly:System.Reflection.AssemblyProduct("Prism")]
-partial class Prism:Window {
+[assembly:System.Reflection.AssemblyVersion("0.3.0.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.3.0.0")]
+[assembly:System.Reflection.AssemblyProduct("Pure")]
+partial class Pure:Window {
  [StructLayout(LayoutKind.Sequential)] struct RECT {public int L,T,R,B;}
  [StructLayout(LayoutKind.Sequential)] struct MONITORINFO {public int cbSize;public RECT rcMonitor;public RECT rcWork;public uint dwFlags;}
  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int attr,ref int value,int size);
@@ -23,7 +23,7 @@ partial class Prism:Window {
  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr wp,IntPtr lp);
  [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h,uint flags);
  [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr mon,ref MONITORINFO mi);
- [STAThread] static void Main(){new Application().Run(new Prism());}
+ [STAThread] static void Main(){new Application().Run(new Pure());}
  Process py;IntPtr handle;bool mini,wide,dirty,registered,closing,pageLoaded;WindowChrome chrome;
  SemaphoreSlim gate=new SemaphoreSlim(1);
  double savedW=640,savedH=760;
@@ -109,12 +109,12 @@ partial class Prism:Window {
  void SizePanel(bool forcePreset=false){
   if(WindowState==WindowState.Maximized)WindowState=WindowState.Normal;
   var r=CurrentWorkArea();double right=Left+Width,bottom=Top+Height;
-  if(chrome!=null)chrome.ResizeBorderThickness=new Thickness(mini?0:6);
-  if(Content is WebView2)((WebView2)Content).Margin=new Thickness(mini?0:6);
-  ResizeMode=mini?ResizeMode.NoResize:ResizeMode.CanResize;
-  MinWidth=mini?220:Math.Min(452,Math.Max(320,r.Width-24));
-  MinHeight=mini?38:Math.Min(380,Math.Max(280,r.Height-24));
-  double targetW=mini?264:(forcePreset?(wide?1000:640):(wide?1000:savedW));
+  if(chrome!=null)chrome.ResizeBorderThickness=new Thickness((mini)?0:6);
+  if(Content is WebView2)((WebView2)Content).Margin=new Thickness((mini)?0:6);
+  ResizeMode=(mini)?ResizeMode.NoResize:ResizeMode.CanResize;
+  MinWidth=mini?160:Math.Min(452,Math.Max(320,r.Width-24));
+  MinHeight=mini?36:Math.Min(380,Math.Max(280,r.Height-24));
+  double targetW=mini?190:(forcePreset?(wide?1000:640):(wide?1000:savedW));
   double targetH=mini?40:(forcePreset?(wide?800:760):(wide?800:savedH));
   Width=Math.Min(r.Width-8,Math.Max(MinWidth,targetW));
   Height=Math.Min(r.Height-16,Math.Max(MinHeight,targetH));
@@ -129,7 +129,7 @@ partial class Prism:Window {
  }
 
  IntPtr Hook(IntPtr h,int msg,IntPtr w,IntPtr l,ref bool handled){
-  // WM_ACTIVATE supplies the preceding window when the user clicks into Prism.
+  // WM_ACTIVATE supplies the preceding window when the user clicks into Pure.
   if(msg==6&&!dock&&(w.ToInt64()&0xffff)!=0&&l!=IntPtr.Zero){
    targetAgent=Agent(l);
    target=targetAgent==""?IntPtr.Zero:l;
@@ -165,13 +165,13 @@ partial class Prism:Window {
   return fallback;
  }
 
- Prism(){
+ Pure(){
   try{dock=File.Exists(DockFile)&&File.ReadAllText(DockFile)=="auto";}
   catch(IOException){}catch(UnauthorizedAccessException){}
   target=GetForegroundWindow();targetAgent=Agent(target);
   if(targetAgent=="")target=IntPtr.Zero;
   ShowActivated=!dock;
-  Title="Prism";WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.CanResize;Topmost=!dock;Background=Brushes.White;
+  Title="Pure";WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.CanResize;Topmost=!dock;Background=Brushes.White;
   chrome=new WindowChrome{CaptionHeight=0,ResizeBorderThickness=new Thickness(6),GlassFrameThickness=new Thickness(0),UseAeroCaptionButtons=false};
   WindowChrome.SetWindowChrome(this,chrome);
   var r=SystemParameters.WorkArea;Width=savedW;Height=savedH;Left=r.Right-Width-24;Top=r.Bottom-Height-32;SizePanel(true);
@@ -190,7 +190,7 @@ partial class Prism:Window {
   Closing+=(s,e)=>{
    if(dirty){
     if(!IsVisible){Show();Activate();}
-    e.Cancel=MessageBox.Show(this,"Выйти без сохранения правок?","Prism",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes;
+    e.Cancel=MessageBox.Show(this,"Выйти без сохранения правок?","Pure",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes;
    }
   };
   Closed+=(s,e)=>{
@@ -245,7 +245,7 @@ partial class Prism:Window {
         case "drag":StartMove(false);break;
         case "resize":StartMove(true);break;
         case "compact":SetMini(true);break;
-        case "unfold":SetMini(false);break;
+        case "expand":case "unfold":SetMini(false);break;
         case "mini":SetMini(!mini);break;
         case "wide":if(dock)ToggleDock(true);if(!mini&&!wide){RememberPanel();SaveUserSize();}wide=!wide;mini=false;SizePanel();break;
         case "pin":if(!dock)Topmost=!Topmost;break;
@@ -279,7 +279,7 @@ partial class Prism:Window {
       .Replace("{{style}}",File.ReadAllText(Path.Combine(ui,"styles.css"),Encoding.UTF8))
       .Replace("{{script}}",File.ReadAllText(Path.Combine(ui,"app.js"),Encoding.UTF8));
     v.NavigateToString(html.Replace("{{HOTKEY}}",registered?"Ctrl + Alt + I":"Хоткей занят"));
-   }catch(Exception ex){MessageBox.Show("Ошибка запуска Prism: "+ex.Message,"Prism",MessageBoxButton.OK,MessageBoxImage.Error);Close();}
+   }catch(Exception ex){MessageBox.Show("Ошибка запуска Pure: "+ex.Message,"Pure",MessageBoxButton.OK,MessageBoxImage.Error);Close();}
   };
  }
 }

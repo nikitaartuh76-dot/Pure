@@ -1,0 +1,24 @@
+{
+  "name": "pure-inspector",
+  "displayName": "Pure",
+  "icon": "pure.png",
+  "description": "Local session inspector for Codex, Antigravity and Claude Code",
+  "publisher": "pure-local",
+  "version": "0.3.0",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": {"vscode": "^1.90.0"},
+  "extensionKind": ["ui"],
+  "capabilities": {"untrustedWorkspaces": {"supported": false}},
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "categories": ["Other"],
+  "contributes": {
+    "commands": [{"command":"pure.activity","title":"Pure: Open inspector"}],
+    "viewsContainers": {"activitybar": [
+      {"id":"pure-inspector","title":"Pure","icon":"icons/pure-mark.svg"}
+    ]},
+    "views": {"pure-inspector": [
+      {"id":"pure.inspector","name":"Pure","type":"webview"}
+    ]}
+  }
+}

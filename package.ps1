@@ -10,8 +10,8 @@ try {
 
     $dist = Join-Path $PSScriptRoot 'dist'
     $stage = Join-Path $dist 'stage'
-    $zip = Join-Path $dist 'Prism-win-x64.zip'
-    $sha = Join-Path $dist 'Prism-win-x64.zip.sha256'
+    $zip = Join-Path $dist 'Pure-win-x64.zip'
+    $sha = Join-Path $dist 'Pure-win-x64.zip.sha256'
 
     foreach ($p in @($stage, $zip, $sha)) {
         if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
@@ -19,7 +19,8 @@ try {
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
     $items = @(
-        'Prism.exe', 'core.py', 'harness.py', 'ru_desc.py', 'icon_resolver.py', 'ui', 'icons',
+        'integrations.py', 'Connect-Claude.cmd',
+        'Pure.exe', 'core.py', 'mcp_server.py', 'session_event.py', 'harness.py', 'ru_desc.py', 'icon_resolver.py', 'ui', 'icons',
         'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'WebView2Loader.dll',
         'install.ps1', 'Install.cmd', 'LICENSE', 'README.md', 'README.ru.md', 'THIRD_PARTY_NOTICES.md', 'licenses', 'docs', 'RELEASING.md'
     )
@@ -40,7 +41,7 @@ try {
     }
     Remove-Item -LiteralPath $stage -Recurse -Force
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-    Set-Content -LiteralPath $sha -Value "$hash  Prism-win-x64.zip" -Encoding Ascii
+    Set-Content -LiteralPath $sha -Value "$hash  Pure-win-x64.zip" -Encoding Ascii
     $sizeMb = [math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 2)
     Write-Host "Готово: $zip ($sizeMb МБ, SHA256: $hash)" -ForegroundColor Green
 } finally {

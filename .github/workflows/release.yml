@@ -27,31 +27,80 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Build, Test & Package (Windows PowerShell 5.1)
-        shell: powershell
-        run: .\package.ps1
-
-      - name: Verify extracted archive
+      - name: Build, Test & Package All Targets (Windows PowerShell 5.1)
         shell: powershell
         run: |
-          $zip = 'dist/Prism-win-x64.zip'
-          if ((Get-FileHash $zip).Hash -ne (Get-Content "$zip.sha256").Split(' ')[0]) { throw 'Checksum mismatch' }
-          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP/Prism"
-          Set-Location "$env:RUNNER_TEMP/Prism"
-          foreach ($file in 'Prism.exe','ui/app.js','ui/styles.css','ui/index.html','licenses/NOTICE.txt') {
+          .\package.ps1
+          .\build-mcp.ps1
+          .\build-ide.ps1
+
+      - name: Verify release archives and MCP server
+        shell: powershell
+        run: |
+          $expected = @(
+            'dist/Pure-win-x64.zip',
+            'dist/Pure-win-x64.zip.sha256',
+            'dist/Pure-Codex-Plugin.zip',
+            'dist/Pure-Antigravity-Plugin.zip',
+            'dist/Pure.mcpb',
+            'dist/Pure-IDE.vsix'
+          )
+          foreach ($p in $expected) {
+            if (!(Test-Path -LiteralPath $p)) { throw "Missing artifact: $p" }
+          }
+          $zip = 'dist/Pure-win-x64.zip'
+          if ((Get-FileHash $zip).Hash.ToLowerInvariant() -ne (Get-Content "$zip.sha256").Split(' ')[0].ToLowerInvariant()) {
+            throw 'Checksum mismatch'
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($arc in @('Pure-win-x64.zip','Pure-Codex-Plugin.zip','Pure-Antigravity-Plugin.zip','Pure.mcpb','Pure-IDE.vsix')) {
+            $z = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path "dist/$arc").Path)
+            try {
+              $bad = $z.Entries | Where-Object { $_.FullName -match 'HANDOFF|__pycache__' }
+              if ($bad) { throw "Unexpected entries in ${arc}: $($bad.FullName -join ', ')" }
+              if ($arc -eq 'Pure.mcpb') {
+                $mfEntry = $z.Entries | Where-Object { $_.FullName -eq 'manifest.json' } | Select-Object -First 1
+                if (-not $mfEntry) { throw 'Missing manifest.json in Pure.mcpb' }
+                $sr = New-Object System.IO.StreamReader($mfEntry.Open())
+                $mf = $sr.ReadToEnd() | ConvertFrom-Json
+                $sr.Dispose()
+                if ($mf.manifest_version -ne '0.3' -or $mf.version -ne '0.3.0') { throw "Invalid Pure.mcpb manifest: $($mf | ConvertTo-Json -Compress)" }
+              }
+            } finally {
+              $z.Dispose()
+            }
+          }
+
+          $sums = foreach ($f in @('Pure-win-x64.zip','Pure-Codex-Plugin.zip','Pure-Antigravity-Plugin.zip','Pure.mcpb','Pure-IDE.vsix')) {
+            $h = (Get-FileHash -LiteralPath "dist/$f" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $f"
+          }
+          Set-Content -LiteralPath 'dist/SHA256SUMS.txt' -Value $sums -Encoding Ascii
+
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP/Pure"
+          Set-Location "$env:RUNNER_TEMP/Pure"
+          foreach ($file in 'Pure.exe','mcp_server.py','ui/app.js','ui/styles.css','ui/index.html','licenses/NOTICE.txt') {
             if (!(Test-Path $file)) { throw "Missing $file" }
           }
           $raw = '{"seq":1,"op":"inspect","app":"Codex","empty":true}' | python -I -u -X utf8 core.py
           $reply = $raw | ConvertFrom-Json
           if ($reply.result.app -ne 'Codex') { throw "Backend failed: $raw" }
+          $mcpRaw = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"codex"}}}' | python -I -B -u -X utf8 mcp_server.py --app Codex
+          $mcpReply = $mcpRaw | ConvertFrom-Json
+          if ($mcpReply.result.serverInfo.name -ne 'pure') { throw "MCP server failed: $mcpRaw" }
 
-      - name: Upload Release Artifact
+      - name: Upload Release Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: prism-win-x64
+          name: pure-release-packages
           path: |
-            dist/Prism-win-x64.zip
-            dist/Prism-win-x64.zip.sha256
+            dist/Pure-win-x64.zip
+            dist/Pure-win-x64.zip.sha256
+            dist/Pure-Codex-Plugin.zip
+            dist/Pure-Antigravity-Plugin.zip
+            dist/Pure.mcpb
+            dist/Pure-IDE.vsix
+            dist/SHA256SUMS.txt
 
   publish-release:
     needs: build-windows
@@ -62,13 +111,18 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: prism-win-x64
+          name: pure-release-packages
           path: dist
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/Prism-win-x64.zip
-            dist/Prism-win-x64.zip.sha256
+            dist/Pure-win-x64.zip
+            dist/Pure-win-x64.zip.sha256
+            dist/Pure-Codex-Plugin.zip
+            dist/Pure-Antigravity-Plugin.zip
+            dist/Pure.mcpb
+            dist/Pure-IDE.vsix
+            dist/SHA256SUMS.txt
           generate_release_notes: true

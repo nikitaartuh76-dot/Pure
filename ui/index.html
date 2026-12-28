@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>Prism</title>
+<title>Pure</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <style>{{style}}</style>
 </head>
@@ -10,8 +10,8 @@
 
 <div id="miniBar">
   <span class="grip" title="Перетащить"></span>
-  <button id="miniExpand" class="grow row" style="padding:3px 6px;justify-content:space-between" title="Раскрыть Prism">
-    <span class="row" style="gap:6px"><i class="dot" id="miniDot"></i><b id="miniApp" style="font-size:13px">Prism</b></span>
+  <button id="miniExpand" class="grow row" style="padding:3px 6px;justify-content:space-between" title="Раскрыть Pure">
+    <span class="row" style="gap:4px"><span id="miniLogo" style="display:flex;color:var(--blue)"></span><i class="dot" id="miniDot"></i><b id="miniApp" style="font-size:12px">Pure</b></span>
     <span id="miniStat" style="font-variant-numeric:tabular-nums;font-weight:700;color:var(--blue)">—</span>
     <span id="miniArrow"></span>
   </button>
@@ -22,7 +22,7 @@
   <div class="apps" id="appTabs"></div>
   <div class="grip grow"></div>
   <div class="win-acts">
-    <button id="dock" title="Привязать окно Prism к активному окну агента (Antigravity, Codex или Claude Code)">Привязать</button>
+    <button id="dock" title="Привязать окно Pure к активному окну агента (Antigravity, Codex или Claude Code)">Привязать</button>
     <button id="pin" class="icon-btn on" title="Поверх всех окон"></button>
     <button id="wide" class="icon-btn" title="Широкий / компактный режим"></button>
     <button id="mini" class="icon-btn" title="Свернуть в мини-индикатор"></button>
@@ -41,7 +41,9 @@
 <main id="main"></main>
 
 <footer>
+  <button id="followSession"></button>
   <span class="cut grow" id="cwdFoot">Загрузка…</span>
+  <button id="theme" class="icon-btn"></button>
   <span>{{HOTKEY}}</span><span id="resizeGrip" title="Изменить размер окна"></span>
 </footer>
 

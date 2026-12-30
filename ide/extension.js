@@ -45,7 +45,7 @@ function documentFor(root) {
 exports.activate = context => {
   const root = context.extensionPath
   const badge = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 30)
-  badge.text = '$(book) Pure'
+  badge.text = 'Pure'
   badge.command = 'pure.activity'
   badge.tooltip = 'Pure · Open inspector'
   badge.show()
@@ -76,7 +76,7 @@ exports.activate = context => {
           const reply = JSON.parse(line)
           const result = reply.result
           const ctx = result?.ctx || result?.snapshot?.ctx
-          if(ctx)badge.text = '$(book) Pure' + (ctx.pct==null?'':' '+(ctx.guess?'≈':'')+ctx.pct+'%')
+          if(ctx)badge.text = 'Pure' + (ctx.pct==null?'':' '+(ctx.guess?'≈':'')+ctx.pct+'%')
           web.postMessage(reply)
         } catch { fail() }
       })
@@ -90,7 +90,7 @@ exports.activate = context => {
         else proc.stdin.write(JSON.stringify(msg)+'\n')
       })
       const cleanup = new vscode.Disposable(()=>{
-        if(current===web){current=undefined;badge.text='$(book) Pure'}
+        if(current===web){current=undefined;badge.text='Pure'}
         stopped=true
         subscription.dispose()
         lines.close()

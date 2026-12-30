@@ -10,8 +10,8 @@ using System.Windows.Shell;
 using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Wpf;
 using Microsoft.Web.WebView2.Core;
-[assembly:System.Reflection.AssemblyVersion("0.3.1.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.3.1.0")]
+[assembly:System.Reflection.AssemblyVersion("0.3.4.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.3.4.0")]
 [assembly:System.Reflection.AssemblyProduct("Pure")]
 partial class Pure:Window {
  [StructLayout(LayoutKind.Sequential)] struct RECT {public int L,T,R,B;}

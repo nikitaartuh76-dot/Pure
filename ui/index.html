@@ -6,7 +6,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <style>{{style}}</style>
 </head>
-<body>
+<body class="loading">
+
 
 <div id="miniBar">
   <span class="grip" title="Перетащить"></span>
@@ -44,7 +45,7 @@
   <button id="followSession"></button>
   <span class="cut grow" id="cwdFoot">Загрузка…</span>
   <button id="theme" class="icon-btn"></button>
-  <span>{{HOTKEY}}</span><span id="resizeGrip" title="Изменить размер окна"></span>
+  <span id="buildVersion">Pure 0.3.4</span><span>{{HOTKEY}}</span><span id="resizeGrip" title="Изменить размер окна"></span>
 </footer>
 
 <dialog id="dlg">

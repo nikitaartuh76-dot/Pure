@@ -23,7 +23,7 @@ Use **Ctrl+Alt+I** to show or hide Pure. Select a provider and open **Chats** (*
 - **Timeline** (**Лента чата**) groups events by the preceding user message. Select a row for its source and recorded output. For linked files the journal and the current file are separate views.
 - [**Context**](docs/instructions.png) (**In session / Used**) shows everything available to the agent and picked up specifically in the current session — global and project rules, external/built-in/user MCP servers and agent tools, loaded vs cataloged skills, hooks, system/memory/environment blocks, and pre-compaction archive, with raw catalog/schema previews. **Used** filters to items that were actually called, read, or triggered in this session (including failures). Disk files and estimates are marked when initial instructions are missing from the log.
 - **Connected** shows everything configured in the app overall (profile and open project settings, including disabled rules, MCP servers, plugins, skills, and hooks), recent cross-session usage, and Codex enable/disable toggles.
-- **Origin** distinguishes built-in components, external servers and plugins, and user-defined files. **Scope** shows where a component is configured, globally in the profile or in a project folder. Choose **Context → Used → Tools**, **External** and **Project** to see calls to external servers configured in that project. Ambiguous calls appear separately.
+- **Origin** distinguishes built-in components, external servers and plugins, and user-defined files. **Scope** shows where a component is configured, globally in the profile or in a project folder. Choose **Context → Used → MCP**, **External** and **Project** to see calls to external servers configured in that project. Ambiguous calls appear separately.
 - A catalog entry indicates availability. A call records a request. A matching skill header in the result indicates returned text. An explicit skill message is separate evidence of prompt content. None proves the model followed the instructions.
 - Use **Jump to call** (**К событию**) to jump to the first matched skill or MCP call. A name match can be ambiguous. A missing event can mean the provider omitted it.
 
@@ -65,16 +65,27 @@ Pure code uses the [MIT license](LICENSE). See [third-party notices](THIRD_PARTY
 
 ## Native MCP Apps, IDE, and desktop integrations
 
-Pure ships a read-only local **MCP Apps** server (`mcp_server.py`, `ui://pure/inspector.html`, `text/html;profile=mcp-app`) that embeds the four inspector tabs (**Timeline**, **Context**, **Connected**, **Chats**) directly inside agent clients over `stdio` without window overlays or exposing raw logs/paths to the model context:
+Pure ships a local **MCP Apps** server (`mcp_server.py`, `ui://pure/inspector.html`, `text/html;profile=mcp-app`) that embeds the four inspector tabs (**Timeline**, **Context**, **Connected**, **Chats**) directly inside agent clients over `stdio` without window overlays or exposing raw logs/paths to the model context:
 
 - **Codex Desktop (`Pure-Codex-Plugin.zip`):** Extract the archive to a permanent folder (for example `%LOCALAPPDATA%\Programs\Pure\codex-marketplace`), then register and install via the Codex CLI:
   ```powershell
   codex plugin marketplace add "$env:LOCALAPPDATA\Programs\Pure\codex-marketplace"
   codex plugin add pure@pure-local
   ```
-  Reload or reopen Codex Desktop if it was already running. Inside any conversation, open the side panel **`+`** tab menu and choose **Pure** (`_meta["openai/ui"].entrypoints = [{"type": "thread"}]`). Each conversation gets its own isolated tab: when Codex's `_meta.threadId` matches an existing local rollout log, Pure opens directly on that conversation's **Timeline**; otherwise it opens the **Chats** picker without substituting another session.
+  Reload or reopen Codex Desktop if it was already running. Inside any conversation, open the side panel **`+`** tab menu and choose **Pure** (`_meta["openai/ui"].entrypoints = [{"type": "thread"}]`). Pure opens the timeline when it can identify a conversation. The host chooses which panel opens by default.
+
+Pure uses the host thread ID when available. Unbound panels check the local Codex sidebar route or a unique Antigravity or Claude window title match. These signals depend on client versions. Pure then checks hook events and, for Codex and Antigravity, journal activity. “By activity” can select a background task. Use the footer to pin a chat or resume following.
+
+**Context → Rules → Add instruction** offers project and global scopes and shows the destination before saving. Existing files open at the end for appending. Pure uses `AGENTS.md` for Codex (respecting nonempty `AGENTS.override.md`), `GEMINI.md` for Antigravity and `CLAUDE.md` for Claude Code. The session log stays intact. The agent sees changes on the next read, which may require starting a new session.
+
+Open a rule in Context, Connected, or a linked read event. External plugin updates may replace edited rules. Built-in rules are read-only. Ambiguous log references never select a file by name. Scope also distinguishes personal project settings in Claude Code and session-specific instructions. Nested rules show their subfolder.
+
+Expand edits in Timeline to review proposed changes per file. Full writes show the requested contents when no prior version is logged. The call and response remain available below the review.
+
+**Context → Skills** opens user-owned `SKILL.md` files even before the first invocation. Select **Edit file**, press **Ctrl+S** and review the changes. Deletion affects only the selected file. Use **Restore** in Context immediately after deletion. Backups and original paths remain in `%LOCALAPPDATA%\PrismInspector\Deleted`. The footer shows the UI version.
+
 - **Antigravity App (`Pure-Antigravity-Plugin.zip`):** Extract the `pure` folder into `%USERPROFILE%\.gemini\config\plugins\pure` (`~/.gemini/config/plugins/pure`), enable **Pure** on the **Plugins** page if prompted, and open **Pure** from the side pane **`+`** menu (`aux_pane` entrypoint) or by asking the agent to run `pure_inspector`.
-- **Antigravity IDE / VS Code (`Pure-IDE.vsix`):** Install `Pure-IDE.vsix` via **Extensions: Install from VSIX…** (or build from source with `.\build-ide.ps1`). Open Pure from the Activity Bar book icon or the status bar item (which displays context usage `%` after the panel loads).
+- **Antigravity IDE / VS Code (`Pure-IDE.vsix`):** Install `Pure-IDE.vsix` via **Extensions: Install from VSIX…** (or build from source with `.\build-ide.ps1`). Open Pure from the Activity Bar leaf icon or the status bar item (which displays context usage `%` after the panel loads).
 - **Claude Desktop (`Pure.mcpb`):** Packaged according to the MCPB `0.3` specification (`manifest.json` + Python MCP Apps server for `Claude Code` transcripts under `~/.claude/projects`). Install via **Settings → Extensions → Install Extension…** when using Claude Desktop with Python 3.11+ in `PATH`. Note: interactive MCP Apps render inside Chat/Cowork surfaces that support MCP Apps (`io.modelcontextprotocol/ui`), while inspected transcripts come from local Claude Code sessions; `Pure.mcpb` is protocol-tested without requiring a local Claude Desktop installation.
 
 For standalone Windows desktop mode (`Pure.exe`), select **Auto-dock** to follow the active agent window. From the installed folder, you can optionally attach lightweight session-ID hooks with `python -I -B integrations.py enable codex antigravity` (review with `/hooks` in Codex) or `Connect-Claude.cmd` for local Claude Code sessions, and detach with `python -I -B integrations.py disable codex antigravity claude`.

@@ -9,7 +9,7 @@ const num=n=>n==null?'—':Math.round(n).toLocaleString(LOCALE())
 const shortTok=n=>n==null?'—':n>=1000?(n/1000).toFixed(n>=10000?0:1).replace('.0','')+'k':String(n)
 const relTime=t=>{if(!t)return '';const d=typeof t==='number'?new Date(t*1000):new Date(t);return isNaN(d)?'':d.toLocaleString(LOCALE(),{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}
 const embedded=window.pureEmbedded===true
-const embeddedThread=embedded&&typeof window.pureThreadId==='string'?window.pureThreadId:''
+let embeddedThread=embedded&&typeof window.pureThreadId==='string'?window.pureThreadId:''
 document.body.classList.toggle('embedded',embedded)
 const host=x=>{if(!embedded)chrome.webview.postMessage(x)}
 const SAFE_LOGO_RE=/^data:image\/(?:png|jpeg|webp|x-icon|svg\+xml);base64,[A-Za-z0-9+/=]+$/
@@ -181,6 +181,8 @@ function brandFor(item){
   return Object.hasOwn(ICONS,icon)?icon:''
 }
 function renderTile(item,cls,icSize=16){
+  if((item.kind==='plugin'&&item.id==='pure')||(item.kind==='mcp'&&(item.plugin==='pure'||item.name==='pure · pure_inspector'||item.name==='pure'&&item.tools?.includes('pure_inspector'))))
+    return `<span class="${cls}">${ic('pure-mark',icSize+3)}</span>`
   const brand=brandFor(item)
   if(brand&&(!item.logo||item.inheritedLogo))return `<span class="${cls} original">${ic(brand,icSize+4)}</span>`
   if(typeof item.logo==='string'&&SAFE_LOGO_RE.test(item.logo))return `<span class="${cls} original"><img src="${esc(item.logo)}" alt=""></span>`
@@ -201,6 +203,8 @@ const sources={
 const scopes={
   global:['globe','Глобально','Global'],
   project:['folder-git-2','В проекте','Project'],
+  local:['user','Лично в проекте','Personal in project'],
+  session:['clock','В этой сессии','This session'],
   unknown:['circle-dashed','Неизвестно','Unknown'],
   mixed:['layers','Разные области','Multiple scopes']
 }
@@ -222,7 +226,7 @@ function sourceDetail(x){
   const parts=[]
   if(x.namespace)parts.push(x.namespace)
   if(x.plugin)parts.push(L('Плагин ','Plugin ')+x.plugin)
-  if(scopeOf(x)==='project'&&(x.projectSubpath||x.kind==='rule'))parts.push(x.projectSubpath||L('Корень проекта','Project root'))
+  if(['local','project'].includes(scopeOf(x))&&(x.projectSubpath||x.kind==='rule'))parts.push(x.projectSubpath||L('Корень проекта','Project root'))
   if(x.kind==='plugin'&&x.scope&&scopeOf(x)!=='project'&&!x.scope.startsWith('Встроен'))parts.push(x.scope)
   if(x.scope==='Общий ~/.agents')parts.push('~/.agents')
   if(x.kind==='mcp'&&!x.plugin&&x.path)parts.push(x.path.split(/[\\/]/).pop())
@@ -291,6 +295,8 @@ function buildContextModel(rep){
   ;(inv.rules||[]).forEach((r,i)=>{
     const match=(r.instructionIndex!=null&&ruleByInst.get(r.instructionIndex))||(r.path&&ruleByPath.get(normPath(r.path)))||null
     if(match){
+      if(r.key&&!match.fileKey){match.invCat='rules';match.invIdx=i}
+      if(r.manageable||r.pluginRule)match.editableRule=r.provider!=='builtin'
       if(r.returned)match.returned=true
       if(r.inPrompt)match.inPrompt=true
       if(r.here>0)match.here=(match.here||0)+r.here
@@ -300,7 +306,7 @@ function buildContextModel(rep){
       if(['partial','limit','broken'].includes(r.state))match.state=r.state
       return
     }
-    if(!picked(r))return
+    if(!picked(r)&&!r.manageable&&!r.pluginRule)return
     const added={...r,invCat:'rules',invIdx:i,evidence:r.inPrompt||r.returned?'log':r.here>0?'used':'disk'}
     if(r.path)ruleByPath.set(normPath(r.path),added)
     allRules.push(added)
@@ -308,10 +314,12 @@ function buildContextModel(rep){
   const ruleTitles={
     global:L('Глобальные правила','Global rules'),
     project:L('Правила проекта','Project rules'),
+    local:L('Личные правила проекта','Personal project rules'),
+    session:L('Правила этой сессии','Session rules'),
     mixed:L('Правила разных областей','Rules with multiple scopes'),
     unknown:L('Правила без области','Rules of unknown scope')
   }
-  for(const id of ['global','project','mixed','unknown']){
+  for(const id of Object.keys(scopes)){
     const items=allRules.filter(x=>scopeOf(x)===id).sort(byScope)
     if(items.length)groups.push({id:'rules-'+id,cat:'rules',groupAxis:'scope',axisId:id,title:ruleTitles[id],items,defaultCollapsed:false,rawIndices:[]})
   }
@@ -356,19 +364,27 @@ function buildContextModel(rep){
     if(!items.length)continue
     const rawIndices=!mcpCatalogAttached&&mcpCatalog!=null?[mcpCatalog]:[]
     if(rawIndices.length)mcpCatalogAttached=true
-    groups.push({id:'mcp-'+id,cat:'tools',groupAxis:'source',axisId:id,title:mcpTitles[id],items,defaultCollapsed:id==='unknown',rawIndices})
+    groups.push({id:'mcp-'+id,cat:'mcp',groupAxis:'source',axisId:id,title:mcpTitles[id],items,defaultCollapsed:id==='unknown',rawIndices})
   }
   if(!mcpCatalogAttached&&mcpCatalog!=null){
-    groups.push({id:'mcp-catalog',cat:'tools',groupAxis:'source',axisId:'mixed',title:L('Каталог MCP-серверов','MCP servers catalog'),items:[{...insts[mcpCatalog],instIdx:mcpCatalog}],defaultCollapsed:false,rawIndices:[]})
+    groups.push({id:'mcp-catalog',cat:'mcp',groupAxis:'source',axisId:'mixed',title:L('Каталог MCP-серверов','MCP servers catalog'),items:[{...insts[mcpCatalog],instIdx:mcpCatalog}],defaultCollapsed:false,rawIndices:[]})
   }
 
   const pickedTools=[]
   ;(inv.tools||[]).forEach((t,i)=>{
     if(pickedTool(t))pickedTools.push({...t,invCat:'tools',invIdx:i,evidence:t.listed?'schema':'used'})
   })
-  if(pickedTools.length){
-    pickedTools.sort((a,b)=>(b.here||0)-(a.here||0)||String(a.name||'').localeCompare(String(b.name||'')))
-    groups.push({id:'agent-tools',cat:'tools',groupAxis:'source',axisId:'builtin',title:L('Встроенные инструменты агента','Built-in agent tools'),items:pickedTools,defaultCollapsed:true,rawIndices:agentSchemas})
+  const otherTools=pickedTools.filter(t=>sourceOf(t)!=='builtin')
+  for(const id of ['unknown','external','user','mixed']){
+    const items=otherTools.filter(t=>sourceOf(t)===id)
+    if(items.length)groups.push({id:'agent-tools-'+id,cat:'tools',groupAxis:'source',axisId:id,
+      title:id==='unknown'?L('Инструменты без установленного источника','Tools of unknown origin'):sourceName(id)+L(' инструменты',' tools'),
+      items,defaultCollapsed:true,rawIndices:[]})
+  }
+  const builtins=pickedTools.filter(t=>sourceOf(t)==='builtin')
+  if(builtins.length){
+    builtins.sort((a,b)=>(b.here||0)-(a.here||0)||String(a.name||'').localeCompare(String(b.name||'')))
+    groups.push({id:'agent-tools',cat:'tools',groupAxis:'source',axisId:'builtin',title:L('Встроенные инструменты агента','Built-in agent tools'),items:builtins,defaultCollapsed:true,rawIndices:agentSchemas})
   }else if(agentSchemas.length){
     const schemaItems=agentSchemas.map(i=>({...insts[i],instIdx:i}))
     groups.push({id:'agent-tools',cat:'tools',groupAxis:'source',axisId:'builtin',title:L('Встроенные инструменты агента','Built-in agent tools'),items:schemaItems,defaultCollapsed:true,rawIndices:[]})
@@ -377,7 +393,7 @@ function buildContextModel(rep){
   // 3. Skills (loaded in chat first, then catalog/disk grouped by source)
   const pickedSkills=[]
   ;(inv.skills||[]).forEach((sk,i)=>{
-    if(picked(sk))pickedSkills.push({...sk,invCat:'skills',invIdx:i,evidence:sk.returned||sk.inPrompt?'log':sk.listed?'catalog':sk.here>0?'used':'disk'})
+    if(picked(sk)||sk.manageable)pickedSkills.push({...sk,invCat:'skills',invIdx:i,evidence:sk.returned||sk.inPrompt?'log':sk.listed?'catalog':sk.here>0?'used':'disk'})
   })
   const loadedSkills=pickedSkills.filter(x=>x.returned||x.inPrompt).sort(byScope)
   const restSkills=pickedSkills.filter(x=>!(x.returned||x.inPrompt))
@@ -468,7 +484,8 @@ function setIfChanged(el,html){
 
 let seq=0,pending={},toastTimer,pointerDown=false,deferredSnap=null
 let sessions=[],running={},app='Antigravity',rep=null,loadErr=''
-let tab=embedded&&!embeddedThread?'sessions':'chat',invCat='all',invSource='all',invScope='all',invQuery='',sessQuery=''
+let tab='chat',invCat='all',invSource='all',invScope='all',invQuery='',sessQuery=''
+let ctxFilters=false,invFilters=false,lastDeleted=null,writing=false
 let ctxMode='session',ctxCat='all',ctxSource='all',ctxScope='all',ctxQuery=''
 const ctxCollapsedOverrides=new Map()
 const collapsedInventory=new Set()
@@ -476,7 +493,7 @@ let returnTop=0
 let expandedMsgs=new Set(),collapsedTools=new Set(),msgFilter={}
 const openCalls=new Set(), rawCalls=new Set()
 let overlay=null,dirty=false,editState=null,followApp=false,serial=0
-let followSession=!embedded,pinnedId=embeddedThread,pendingApp=''
+let followSession=true,pinnedId=embeddedThread,pendingApp=''
 const systemTheme=matchMedia('(prefers-color-scheme: dark)')
 let theme='system'
 function renderTheme(){
@@ -512,6 +529,7 @@ window.addEventListener('pointerup',releasePtr,true)
 window.addEventListener('pointercancel',releasePtr,true)
 window.addEventListener('blur',()=>{pointerDown=false})
 
+document.addEventListener('pointerdown',()=>{if($('#toast').textContent)$('#toast').textContent=''},true)
 function toast(msg){
   $('#toast').textContent=msg
   clearTimeout(toastTimer)
@@ -519,10 +537,10 @@ function toast(msg){
 }
 function api(op,data={}){
   if(embedded){
-    if(!['list','inspect','poll'].includes(op))return Promise.reject(Error(L('Только чтение','Read only')))
+    if(!['list','inspect','poll','read','save','create','delete','restore'].includes(op))return Promise.reject(Error(L('Только чтение','Read only')))
     if(op!=='list'){
-      const targetId=embeddedThread||data.id||''
-      data={...data,app:window.purePreferredApp,id:targetId,empty:!targetId,follow:false}
+      const targetId=data.id||rep?.id||embeddedThread||''
+      data={...data,app:window.purePreferredApp,id:targetId,empty:!targetId}
     }
   }
   return new Promise((resolve,reject)=>{
@@ -577,7 +595,7 @@ for(const sel of ['header','.nav-bar','#miniBar']){
 $('#dock').onclick=()=>host('dock')
 $('#miniExpand').onclick=()=>host('expand')
 $('#followSession').onclick=async()=>{
-  if(embedded||!rep||overlay||dirty||$('#dlg').open)return
+  if(writing||!rep||overlay||dirty||$('#dlg').open)return
   if(!followSession){
     followSession=true
     pinnedId=''
@@ -607,13 +625,13 @@ $('#navSeg').addEventListener('click',async e=>{
   overlay=null;editState=null;tab=b.dataset.nav;draw()
 })
 
-function askDialog({title,note='',diff='',inputVal=null,okText=L('Сохранить','Save')}){
+function askDialog({title,note='',diff='',review=false,inputVal=null,okText=L('Сохранить','Save')}){
   const d=$('#dlg')
   if(d.open)d.close('')
   $('#dlgTitle').textContent=title
   $('#dlgNote').textContent=note
   $('#dlgOk').textContent=okText
-  $('#dlgBody').innerHTML=diff?`<pre>${esc(diff)}</pre>`:inputVal!=null?`<input id="dlgInput" type="number" min="4000" max="10000000" step="1000" value="${esc(inputVal)}" required>`:''
+  $('#dlgBody').innerHTML=diff?`<pre>${review?reviewLines(diff.split('\n')):esc(diff)}</pre>`:inputVal!=null?`<input id="dlgInput" type="number" min="4000" max="10000000" step="1000" value="${esc(inputVal)}" required>`:''
   d.returnValue='';d.showModal()
   if(inputVal!=null)setTimeout(()=>$('#dlgInput')?.select(),20)
   return new Promise(done=>{
@@ -623,6 +641,7 @@ function askDialog({title,note='',diff='',inputVal=null,okText=L('Сохрани
 }
 
 async function guardDirty(){
+  if(writing)return false
   if(!dirty)return true
   const discard=await askDialog({title:L('Отменить несохранённые правки?','Discard unsaved changes?'),note:editState?.path||'',okText:L('Отменить','Discard')})
   if(!discard)return false
@@ -631,6 +650,8 @@ async function guardDirty(){
 
 function sessionMode(){
   if(!followSession)return rep?.id?L('Закреплено','Pinned'):L('Чат недоступен','Chat unavailable')
+  if(rep?.selection==='waiting')return L('Ожидание журнала','Waiting for log')
+  if(rep?.selection==='host')return L('Активный чат','Active chat')
   if(rep?.selection==='ambiguous')return L('Несколько чатов','Multiple chats')
   if(rep?.selection==='event')return L('По событию','By event')
   return L('По активности','By activity')
@@ -642,20 +663,17 @@ function renderHeader(){
     ${ic(APP_ICON[a],13)}<span>${esc(a)}</span><i class="dot ${running[a]?'live':''}"></i>
   </button>`).join(''))
 
-  const invTotal=rep?connectedData().reduce((s,[k])=>s+(rep.inv[k]||[]).filter(isConfiguredItem).length,0):0
-  const ctxTotal=rep?buildContextModel(rep).totalItems:0
-  const sessCnt=sessions.filter(s=>s.app===app).length
   const navs=[
-    ['chat','message-square',L('Лента чата','Timeline'),L('Лента','Timeline'),rep?.messages?.filter(x=>x.text).length||''],
-    ['context','book-open-text',L('Контекст','Context'),L('Контекст','Context'),ctxTotal||''],
-    ['connected','layers',L('Подключено','Connected'),L('Подключено','Connected'),invTotal||''],
-    ['sessions','folder-open',L('Чаты','Chats'),L('Чаты','Chats'),sessCnt||'']
+    ['chat','message-square',L('Лента чата','Timeline'),L('Лента','Timeline')],
+    ['context','book-open-text',L('Контекст','Context'),L('Контекст','Context')],
+    ['connected','layers',L('Подключено','Connected'),L('Подключено','Connected')],
+    ['sessions','folder-open',L('Чаты','Chats'),L('Чаты','Chats')]
   ]
-  setIfChanged($('#navSeg'),navs.map(([id,ico,lbl,shortLbl,cnt])=>`<button class="seg-btn ${tab===id&&!overlay?'active':''}" data-nav="${id}" title="${esc(lbl)}">
-    ${ic(ico,14)}<span class="tab-full">${lbl}</span><span class="tab-short">${shortLbl}</span>${cnt!==''?`<span class="seg-cnt">${cnt}</span>`:''}
+  setIfChanged($('#navSeg'),navs.map(([id,ico,lbl,shortLbl])=>`<button class="seg-btn ${tab===id&&!overlay?'active':''}" data-nav="${id}" title="${esc(lbl)}">
+    ${ic(ico,14)}<span class="tab-full">${lbl}</span><span class="tab-short">${shortLbl}</span>
   </button>`).join(''))
 
-  $('#cwdFoot').textContent=rep?.cwd?rep.cwd:`${app} · ${L('глобальная конфигурация','global configuration')}`
+  $('#cwdFoot').textContent=embedded?rep?.session?.title||'':rep?.cwd?rep.cwd:`${app} · ${L('глобальная конфигурация','global configuration')}`
   $('#miniDot').className='dot '+(running[app]?'live':'')
   $('#miniApp').textContent=app
   const follow=$('#followSession')
@@ -684,7 +702,7 @@ function renderSessionBanner(){
   const s=rep.session||{},cnt=rep.messages?.filter(m=>m.text).length||0
   return `<div class="sess-banner">
     <div class="sess-info">
-      <div class="sess-kicker">${ic(APP_ICON[app],11)} ${L('Выбранный чат','Selected chat')} · ${esc(app)} ${s.time?'· '+relTime(s.time):cnt?`· ${cnt} ${L('сообщ.','msgs')}`:''}</div>
+      <div class="sess-kicker">${ic(APP_ICON[app],11)} ${esc(app)} ${s.time?'· '+relTime(s.time):cnt?`· ${cnt} ${L('сообщ.','msgs')}`:''}</div>
       <div class="sess-name">${esc(trText(s.title)||L('Без активного чата','No active chat'))}</div>
       <div class="sess-path">${ic('folder-open',12)}<span class="cut">${esc(rep.cwd||L('Без папки проекта','No project folder'))}</span></div>
     </div>
@@ -702,39 +720,19 @@ function renderContextHero(){
   const basePct=Math.round(base/limit*100)
   const chatPct=c.used!=null?Math.max(0,pct-basePct):0
   const freePct=Math.max(0,100-pct)
-  const baseFrac=Math.min(1,base/limit)
-  const chatFrac=Math.min(1-baseFrac,chatTok/limit)
-
-  const chatStroke=pct>=85?'#e11d48':pct>=60?'#f59e0b':'#10b981'
   const pctCls=(pct>=85?'bad':pct>=60?'warn':'')+(pct>=100?' sm':'')
   const pctText=c.pct!=null?(c.guess?'≈':'')+(c.pct>999?'>999%':c.pct+'%'):'—'
   const cachePct=c.used&&c.cached!=null?Math.round(c.cached/c.used*100):null
 
   return `<div class="ctx-hero full">
     <div class="ctx-top">
-      <div class="ring-box" title="${L('Фиолетовый сегмент показывает известные инструкции. Второй сегмент — диалог и результаты вызовов. Пропорции приблизительны.','Purple shows known instructions. The other segment shows dialogue and tool outputs. Proportions are approximate.')}">
-        <svg viewBox="0 0 96 96" fill="none" aria-hidden="true">
-          <defs>
-            <linearGradient id="ring-light" x1="0" y1="0" x2="1" y2=".6">
-              <stop stop-color="white" stop-opacity=".64"/>
-              <stop offset=".55" stop-color="white" stop-opacity=".04"/>
-              <stop offset="1" stop-color="white" stop-opacity=".32"/>
-            </linearGradient>
-          </defs>
-          <g transform="rotate(-90 48 48)" stroke-width="8">
-            <circle cx="48" cy="48" r="40" stroke="var(--track)"/>
-            ${baseFrac>0?`<circle cx="48" cy="48" r="40" pathLength="1" stroke="var(--blue)"
-              stroke-dasharray="${baseFrac} 1"/>`:''}
-            ${chatFrac>0?`<circle cx="48" cy="48" r="40" pathLength="1" stroke="${chatStroke}"
-              stroke-dasharray="${chatFrac} 1" stroke-dashoffset="${-baseFrac}"/>`:''}
-          </g>
-          <circle cx="48" cy="48" r="43" stroke="url(#ring-light)" stroke-width="2"/>
-          <circle cx="48" cy="48" r="36" stroke="url(#ring-light)"/>
+      <div class="ring-box ${pctCls}" role="img" aria-label="${L('Занято','Used')} ${pctText}">
+        <svg viewBox="0 0 64 64" fill="none" stroke-width="3.5" aria-hidden="true">
+          <circle cx="32" cy="32" r="29" stroke="var(--track)"/>
+          ${c.pct>0?`<circle cx="32" cy="32" r="29" pathLength="100" stroke="currentColor"
+            stroke-linecap="round" transform="rotate(-90 32 32)" stroke-dasharray="${Math.min(100,pct)} 100"/>`:''}
         </svg>
-        <div class="ring-center">
-          <span class="ring-pct ${pctCls}">${pctText}</span>
-          <span class="ring-lbl">${c.pct!=null?L('занято','used'):L('нет замера','no data')}</span>
-        </div>
+        <span class="ring-pct">${pctText}</span>
       </div>
       <div class="ctx-summary">
         <div class="ctx-title-row">
@@ -742,35 +740,31 @@ function renderContextHero(){
           ${!embedded&&c.model?`<button class="pill-btn" data-act="limit">${L('Лимит','Limit')}</button>`:''}
         </div>
         <div class="ctx-bar-wrap">
-          <div class="ctx-bar">
-            <div class="ctx-seg-base" style="width:${(baseFrac*100).toFixed(1)}%"></div>
-            <div class="ctx-seg-chat ${pct>=85?'bad':pct>=60?'warn':''}" style="width:${(chatFrac*100).toFixed(1)}%"></div>
-          </div>
           <div class="ctx-note">${c.used!=null?L('По данным последнего запроса','Based on last reported request'):L('В журнале нет актуального замера','No recent usage sample in log')}</div>
         </div>
       </div>
     </div>
     <div class="ctx-grid">
       <button type="button" class="ctx-cell ctx-cell-btn" data-open-ctx="1" title="${L('Открыть вкладку «Контекст»: все инструкции, правила, навыки и инструменты этой сессии.','Open Context tab: all instructions, rules, skills, and tools picked up by this session.')}">
-        <div class="ctx-cell-lbl"><i class="sw" style="background:var(--blue)"></i>${L('Инструкции','Instructions')}<span class="ctx-cell-go">${ic('arrow-up-right',12)}</span></div>
+        <div class="ctx-cell-lbl">${L('Инструкции','Instructions')}<span class="ctx-cell-go">${ic('arrow-up-right',12)}</span></div>
         <div class="ctx-cell-val">${base?'≈'+shortTok(base):'—'}</div>
         <div class="ctx-cell-sub">${base?basePct+'% · '+L('база','base'):L('подробнее','details')}</div>
       </button>
       <div class="ctx-cell" title="${L('Диалог, файлы и результаты вызовов (вход за вычетом базовых инструкций).','Dialogue, files, and tool outputs (input minus base instructions).')}">
-        <div class="ctx-cell-lbl"><i class="sw" style="background:${chatStroke}"></i>${L('Диалог и файлы','Chat & files')}</div>
+        <div class="ctx-cell-lbl">${L('Диалог и файлы','Chat & files')}</div>
         <div class="ctx-cell-val">${c.used!=null?(base?'≈':'')+shortTok(chatTok):'—'}</div>
         <div class="ctx-cell-sub">${c.used!=null?chatPct+'% · '+L('история','history'):L('нет замера','no data')}</div>
       </div>
       <div class="ctx-cell" title="${L('Остаток до лимита контекстного окна.','Remaining headroom before context limit.')}">
-        <div class="ctx-cell-lbl"><i class="sw" style="background:#cbd5e1"></i>${L('Свободно','Free')}</div>
+        <div class="ctx-cell-lbl">${L('Свободно','Free')}</div>
         <div class="ctx-cell-val">${c.pct!=null?(c.guess?'≈':'')+shortTok(freeTok):'—'}</div>
         <div class="ctx-cell-sub">${c.pct!=null?freePct+'% '+L('до лимита','remaining'):L('нет замера','no data')}</div>
       </div>
-      <div class="ctx-cell" title="${L('Доля входных токенов из кэша. Они входят в общий объём.','Share of input tokens served from cache (included in total input).')}">
-        <div class="ctx-cell-lbl">${ic('database',12)} ${L('Из кэша','Cached')}</div>
+      ${cachePct!=null?`<div class="ctx-cell" title="${L('Доля входных токенов из кэша. Они входят в общий объём.','Share of input tokens served from cache (included in total input).')}">
+        <div class="ctx-cell-lbl">${L('Из кэша','Cached')}</div>
         <div class="ctx-cell-val">${cachePct!=null?cachePct+'%':'—'}</div>
         <div class="ctx-cell-sub">${c.cached?shortTok(c.cached)+' '+L('из кэша','cached'):L('нет замера','no data')}</div>
-      </div>
+      </div>`:''}
     </div>
     <div class="ctx-tags">
       ${c.model?`<span class="meta-pill">${ic(APP_ICON[app],12)}<b>${esc(c.model)}</b></span>`:''}
@@ -808,12 +802,13 @@ function renderContextRow(x,g){
   else if(x.evidence==='estimate')meta.push(L('оценка по первому запросу','first-turn estimate'))
   else if(x.evidence==='disk')meta.push(L('на диске','on disk'))
   else if(x.evidence==='used')meta.push(L('вызов в журнале','logged call'))
+  if(x.state==='empty')meta.push(L('Пустой файл','Empty file'))
   if(x.returned)meta.push(`<span class="used-dot">${L('текст получен','text loaded')}</span>`)
   if(x.inPrompt&&x.kind!=='rule')meta.push(`<span class="used-dot">${L('в сообщении','in prompt')}</span>`)
   if(x.state==='partial')meta.push(L('частично по лимиту','truncated by limit'))
   if(x.state==='limit')meta.push(L('за лимитом','over limit'))
   if(x.state==='broken')meta.push(L('файл недоступен','file missing'))
-  if(x.state==='manual')meta.push(L('вручную','manual'))
+  if(x.state==='manual')meta.push(x.kind==='rule'?L('прочитано отдельно','read separately'):L('вручную','manual'))
   if(x.state==='off')meta.push(`<span class="off-tag">${L('выключен','disabled')}</span>`)
   if(x.here>0)meta.push(`<span class="used-dot">${x.kind==='rule'?L('чтений','reads'):x.kind==='hook'?L('запусков','runs'):L('вызовов','calls')}: ${x.here}</span>`)
   if(x.failed)meta.push(`<span class="inv-errors">${L('ошибок','failed')}: ${x.failed}</span>`)
@@ -828,7 +823,7 @@ function renderContextRow(x,g){
   else if(x.provider&&x.provider!=='builtin')badge=axisLabel(x,true)
 
   const filePath=x.filePath||x.path
-  const desc=x.kind==='rule'&&filePath?filePath:
+  const desc=x.kind==='rule'&&filePath?displayPath(filePath):
     x.invCat!=null?(x.instructionIndex!=null&&x.logOnly?L('Текст сохранён в журнале сессии','Instruction recorded in the session log'):isEn()?(x.descEn||x.desc):x.desc):
     trText(x.sub||'')
   const actionAttr=x.schemaIndex!=null&&!x.key?`data-inst="${x.schemaIndex}"`:x.invCat!=null?`data-inv="${x.invCat}:${x.invIdx}"`:`data-inst="${x.instIdx}"`
@@ -839,8 +834,17 @@ function renderContextRow(x,g){
       ${desc?`<div class="cat-desc">${esc(desc)}</div>`:''}
       ${meta.length?`<div class="cat-meta">${meta.join(' · ')}</div>`:''}
     </div>
-    <div class="cat-act"><span style="color:var(--muted)">${ic('chevron-right',16)}</span></div>
+    <div class="cat-act"><span style="color:var(--muted)">${ic(x.manageable||x.editableRule||x.pluginRule&&x.provider==='external'?'pencil':'chevron-right',15)}</span></div>
   </div>`
+}
+
+function displayPath(path){
+  const value=String(path).replaceAll('\\','/')
+  const home=value.match(/\/(\.codex|\.agents|\.gemini|\.claude)\//i)
+  const cwd=(rep.cwd||'').replaceAll('\\','/')
+  if(cwd&&value.toLowerCase().startsWith(cwd.toLowerCase()+'/'))return './'+value.slice(cwd.length+1)
+  if(home&&rep.ruleTargets?.some(t=>t.scope==='global'&&t.path.replaceAll('\\','/').startsWith(value.slice(0,home.index+1))))return '~'+value.slice(home.index)
+  return value.replace(/^(?:[a-z]:\/Users|\/home|\/Users)\/[^/]+\//i,'~/')
 }
 
 function renderContextResults(model){
@@ -879,6 +883,7 @@ function renderContext(){
   const cats=[
     ['all',L('Все','All')],
     ['rules',L('Правила','Rules')],
+    ['mcp','MCP'],
     ['tools',L('Инструменты','Tools')],
     ['skills',L('Навыки','Skills')],
     ['hooks',L('Хуки','Hooks')],
@@ -897,7 +902,7 @@ function renderContext(){
   }
   const evBadge=m.hasLog
     ?`<span class="ctx-ev-pill log">${L('По журналу сессии','From session log')}</span>`
-    :`<span class="ctx-ev-pill disk">${L('На диске и оценка','On disk & estimate')}</span>`
+    :`<span class="ctx-ev-pill disk" title="${esc(L('Оценка по файлам на диске, без стартового промпта в журнале','Estimated from disk files. No initial prompt in log.'))}">${L('На диске и оценка','On disk & estimate')}</span>`
   const evHint=m.hasLog
     ?L('Всё, что агент может использовать и что подхвачено конкретно в этой сессии.','Everything available to the agent and picked up specifically in this session.')
     :L(`Журнал ${app} не хранит стартовый промпт: показаны подтверждённые события чата, активные файлы с диска и оценка.`,
@@ -920,14 +925,20 @@ function renderContext(){
     </div>
     <div class="row">
       <label class="search-pill grow">${ic('search',16)}<input id="ctxSearch" type="search" aria-label="${L('Поиск по контексту','Search session context')}" placeholder="${L('Поиск инструкций, MCP, навыков…','Search rules, MCP, skills…')} · Ctrl+F" value="${esc(ctxQuery)}"></label>
+      <button class="filter-toggle icon-btn" data-filters="ctx" aria-expanded="${ctxFilters}" title="${L('Фильтры','Filters')}" aria-label="${L('Фильтры','Filters')}">${ic('sliders-horizontal',16)}${[ctxSource,ctxScope].filter(x=>x!=='all').length||''}</button>
     </div>
-    <div class="axis-filters">
+    <div class="axis-filters" ${ctxFilters?'':'hidden'}>
       ${filter('ctxSource',L('Источник','Origin'),sources,ctxSource)}
       ${filter('ctxScope',L('Область','Scope'),scopes,ctxScope)}
     </div>
     <div class="chips">${cats.map(([id,l])=>`<button class="chip ${ctxCat===id?'active':''}" aria-pressed="${ctxCat===id}" data-ccat="${id}">${l}</button>`).join('')}</div>
   </div>
-  ${!m.hasLog&&m.totalItems&&ctxMode==='session'?`<p class="ctx-note ctx-disk-note">${esc(evHint)}</p>`:''}
+
+  ${ctxCat==='rules'&&rep.ruleTargets?.length?`<div class="rule-actions">
+    <button class="btn-soft" data-new-rule>＋ ${L('Добавить инструкцию','Add instruction')}</button>
+
+  </div>`:''}
+  ${lastDeleted?.id===rep.id?`<div class="undo-row"><span class="cut" title="${esc(lastDeleted.backup)}">${esc(lastDeleted.name)} · ${L('удалён','deleted')}</span><button class="btn-soft" data-undo>${L('Восстановить','Restore')}</button></div>`:''}
   <div id="ctxResults">${renderContextResults(m)}</div>`
 }
 
@@ -989,10 +1000,15 @@ const groupInfo={
   file_read:['Чтение','Reads','file-text'],file_edit:['Правки','Edits','file-diff'],cmd:['Команды','Commands','terminal'],
   search:['Поиск','Search','search'],agent:['Субагенты','Subagents','bot'],hook:['Хуки','Hooks','webhook'],
   plan:['План','Plan','list-checks'],compact:['Сжатие','Compaction','archive'],other:['Прочее','Other','wrench'],
+  system:['Система','System','cpu'],tool:['Инструменты','Tools','wrench'],
   errors:['Ошибки','Errors','circle-alert']
 }
 function groupOf(c){
-  if(['system','developer','environment','memory','catalog','schema'].includes(c.kind))return 'rule'
+  if(['system','developer','environment','memory'].includes(c.kind))return 'system'
+  if(['catalog','schema'].includes(c.kind)){
+    if(/скилл|навык|skill/i.test(c.name))return 'skill'
+    return /mcp__|отложенных инструментов/i.test(c.name)?'mcp':'tool'
+  }
   if(c.kind==='error')return 'errors'
   return groupInfo[c.kind]?c.kind:'other'
 }
@@ -1015,9 +1031,58 @@ function eventSubtitle(c){
   if(c.kind==='rule')return L('Чтение инструкции','Read instruction file')
   if(c.kind==='cmd')return trText(facts['Отчёт тестов']||facts['Действие']||L('Команда терминала','Terminal command'))
   if(c.kind==='file_read')return trText(facts['Запрошено']||(facts['Пути в запросе']?L('Чтение нескольких файлов','Read multiple files'):L('Чтение файла','Read file')))
+  if(c.kind==='file_edit'&&c.reportedChanges)return L('Ответ инструмента · ','Tool response · ')+facts['В ответе']
+  if(c.kind==='file_edit'&&facts['Для записи'])return L('Запись · ','Write · ')+trText(facts['Для записи'])
   if(c.kind==='file_edit')return facts['В запросе']?L('Патч · ','Patch · ')+trText(facts['В запросе']):L('Запрос на изменение файла','File edit request')
   return trText(c.sub.split(' · ').filter(t=>!['есть вывод по порядку','есть результат','вызов в журнале','пустой результат','ошибка'].includes(t)).join(' · '))
 }
+function reviewLines(lines,plain=false){
+  return lines.map((line,i)=>{
+    const sign=plain?'':line[0]
+    const change=sign==='+'?'added':sign==='-'?'removed':line.startsWith('@@')&&!plain?'hunk':''
+    const marker=plain?i+1:change==='added'?'+':change==='removed'?'−':''
+    const text=plain||!['+','-',' '].includes(sign)?line:line.slice(1)
+    return `<span class="review-line ${change}"><i>${marker}</i><span>${esc(text||' ')}</span></span>`
+  }).join('')
+}
+
+function eventReview(c){
+  if(c.steps?.length)return `<ol class="plan-list">${c.steps.map(s=>`<li>${ic(s.status==='completed'?'circle-check':s.status==='in_progress'?'clock':'circle-dashed',15)}<span>${esc(s.title)}</span></li>`).join('')}</ol>`
+  const writing=typeof c.writePreview==='string'&&!c.diff
+  if(!writing&&!c.diff&&!c.gitDiff){
+    if(c.kind!=='file_edit')return ''
+    const stats=c.reportedChanges
+    const note=c.sourceClipped?L('Журнал обрезан. Полное сравнение недоступно.','Log truncated. Full comparison unavailable.'):L('В журнале нет данных для сравнения.','No comparable text in the log.')
+    return `<section class="review"><div class="review-result"><span>${L('Ответ инструмента','Tool response')}</span>${stats?`<b>+${esc(stats[0])}</b><em>−${esc(stats[1])}</em>`:''}</div><small>${note}</small></section>`
+  }
+  const proposal=c.gitDiff?L('Разница по Git','Git diff'):
+    !c.ok?L('Неудачная попытка','Failed attempt'):
+    writing&&c.createdFile?L('Файл создан','File created'):
+    writing?L('Содержимое для записи','Requested content'):L('Предложенные изменения','Proposed changes')
+  const files=[]
+  const add=(name,action)=>files.push({name,action,lines:[]})
+  const labels={Update:L('Правка','Edit'),Add:L('Создание','Add'),Delete:L('Удаление','Delete')}
+  const lines=(writing?c.writePreview:c.gitDiff||c.diff).split(/\r?\n/)
+  const patch=!writing&&!c.gitDiff&&lines[0].trim()==='*** Begin Patch'
+  let inHunk=false
+  for(const line of lines){
+    const header=patch&&line.match(/^\*\*\* (Update|Delete|Add) File: (.+)/)
+    if(header){add(header[2],labels[header[1]]);continue}
+    if(patch&&line.startsWith('*** Move to: ')&&files.length){files.at(-1).name+=' → '+line.slice(13);continue}
+    if(patch&&line.startsWith('*** '))continue
+    if(c.gitDiff&&line.startsWith('diff --git ')){add(line.slice(11).split(' b/').at(-1),'Git');inHunk=false;continue}
+    if(c.gitDiff&&!inHunk&&/^(index |--- |\+\+\+ )/.test(line))continue
+    if(line.startsWith('@@'))inHunk=true
+    if(!files.length)add(c.filePath||c.name,writing?L('Запись','Write'):labels.Update)
+    files.at(-1).lines.push(line)
+  }
+  return `<section class="review"><strong>${proposal}</strong>${files.map((f,i)=>{
+    const count=sign=>f.lines.filter(l=>l.startsWith(sign)).length
+    const stats=writing?`<small>${f.lines.length} ${L('стр.','lines')}</small>`:f.lines.length?`<b>+${count('+')}</b><em>−${count('-')}</em>`:''
+    return `<details ${i===0&&f.lines.length?'open':''}><summary><small>${f.action}</small><span title="${esc(f.name)}">${esc(displayPath(f.name))}</span>${stats}</summary>${f.lines.length?`<pre>${reviewLines(f.lines,writing)}</pre>`:''}</details>`
+  }).join('')}${c.previewClipped||c.sourceClipped?`<small>${L('Показана часть записи. Счётчики относятся к видимым строкам.','Partial preview. Counts cover visible lines.')}</small>`:''}</section>`
+}
+
 function eventDetails(c,id){
   const facts={}
   for(const [k,v] of Object.entries(c.facts||{}))facts[isEn()?(FACT_KEY_EN[k]||k):k]=isEn()?trText(v):v
@@ -1039,18 +1104,26 @@ function eventDetails(c,id){
   if(c.time&&relTime(c.time))facts[L('Время','Time')]=relTime(c.time)
   const raw=rawCalls.has(id)
   const label=c.event?L('Запись журнала','Log entry'):L('Вызов и результат','Call & output')
-  const diff=c.diff?`<details class="patch"><summary>${ic('file-diff',14)} ${L('Предложенные изменения','Proposed changes')}</summary><pre>${c.diff.split('\n').map(l=>`<span class="${l.startsWith('+')?'added':l.startsWith('-')?'removed':''}">${esc(l)}</span>`).join('\n')}</pre></details>`:''
+  const diff=eventReview(c)
+  if(c.reportedChanges&&!c.diff)delete facts[isEn()?(FACT_KEY_EN['В ответе']||'В ответе'):'В ответе']
+  if(c.diff||c.gitDiff||typeof c.writePreview==='string'){
+    for(const key of ['Файлы патча','В запросе'])delete facts[isEn()?(FACT_KEY_EN[key]||key):key]
+    delete facts[L('Файл','File')]
+  }
+  const command=facts[L('Команда','Command')]
+  if(command)delete facts[L('Команда','Command')]
   return `<div class="evidence" id="detail-${id}">
-    <dl>${Object.entries(facts).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+    ${command?`<pre class="command-preview">${esc(command)}</pre>`:''}
     ${diff}
+    <dl>${Object.entries(facts).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
     <div class="evidence-actions">
       <button data-raw="${id}" aria-expanded="${raw}">${ic('braces',14)} ${label} ${ic(raw?'chevron-up':'chevron-down',13)}</button>
-      ${!embedded&&c.fileKey?`<button data-open-file="${id}">${ic('file-search',14)} ${L('Файл на диске','File on disk')} ${ic('arrow-up-right',13)}</button>`:''}
+      ${c.fileKey?`<button data-open-file="${id}">${ic('file-search',14)} ${L('Файл на диске','File on disk')} ${ic('arrow-up-right',13)}</button>`:''}
     </div>
     ${raw?`<pre class="journal">${esc(c.detail||L('Нет текста в журнале','No log text'))}</pre>`:''}
   </div>`
 }
-const GROUP_ORDER=['errors','skill','rule','hook','mcp','file_read','file_edit','cmd','search','plan','agent','compact','other']
+const GROUP_ORDER=['errors','skill','rule','hook','mcp','tool','system','file_read','file_edit','cmd','search','plan','agent','compact','other']
 function eventCard(c,id){
   const open=openCalls.has(id)
   const [status,tone,icon]=eventStatus(c)
@@ -1108,7 +1181,7 @@ function renderChat(){
   const feedHtml=msgs.length?`
     <div class="feed-bar">
       <span class="feed-title">${ic('layers',16)} ${L('Ход работы','Timeline')}</span>
-      <button class="btn-soft" data-fold-all="${allFolded?'0':'1'}">${ic(allFolded?'chevrons-up-down':'chevrons-down-up',13)} ${allFolded?L('Развернуть все','Expand all'):L('Свернуть все','Collapse all')}</button>
+      ${msgs.some(m=>m.calls?.length)?`<button class="btn-soft" data-fold-all="${allFolded?'0':'1'}">${ic(allFolded?'chevrons-up-down':'chevrons-down-up',13)} ${allFolded?L('Развернуть все','Expand all'):L('Свернуть все','Collapse all')}</button>`:''}
     </div>
     <div class="chat-feed">${msgs.map((m,mi)=>{
       const mk=msgKey(m,mi)
@@ -1158,6 +1231,7 @@ function inventoryGroupTitle(cat,title,id){
   const noun=cat==='mcp'?L('MCP-серверы','MCP servers'):title
   if(cat==='rules')return {
     global:L('Глобальные правила','Global rules'),project:L('Правила проекта','Project rules'),
+    local:L('Личные правила проекта','Personal project rules'),session:L('Правила сессии','Session rules'),
     unknown:L('Правила с неизвестной областью действия','Rules of unknown scope')
   }[id]
   if(id==='unknown')return noun+L(' без установленного источника',' of unknown origin')
@@ -1198,22 +1272,24 @@ function renderConnectedResults(){
           if(x.parts.hooks)meta.push(L('хуков ','hooks ')+x.parts.hooks)
         }
         if(x.tokens)meta.push(`≈${shortTok(x.tokens)} ${L('ток.','tok.')}`)
+        if(x.state==='empty')meta.push(L('Пустой файл · добавить инструкции','Empty file · add instructions'))
         if(x.state==='partial')meta.push(L('частично по лимиту','truncated by limit'))
         if(x.state==='limit')meta.push(L('за лимитом','over limit'))
         if(x.state==='broken')meta.push(L('файл недоступен','file missing'))
-        if(x.state==='manual')meta.push(L('вручную','manual'))
+        if(x.state==='manual')meta.push(x.kind==='rule'?L('прочитано отдельно','read separately'):L('вручную','manual'))
         if(x.recent>0)meta.push(L(`за ${rep.scanned} чат.: ${x.recent}`,`last ${rep.scanned} chats: ${x.recent}`))
+        if(x.state==='unverified')meta.push(L('Подключение не подтверждено','Connection unverified'))
         if(!on)meta.push(`<span class="off-tag">${L('выключен','disabled')}</span>`)
         return `<div class="cat-item" role="button" tabindex="0" data-inv="${origKey}:${idx}">
           ${renderTile(x,'cat-logo',20)}
           <div class="cat-body">
             <div class="cat-name"><span>${esc(x.name)}</span>${axisLabel(x,rules)}</div>
-            <div class="cat-desc">${esc(x.kind==='rule'&&x.path?x.path:isEn()?(x.descEn||x.desc):x.desc)}</div>
+            <div class="cat-desc">${esc(x.kind==='rule'&&x.path?displayPath(x.path):isEn()?(x.descEn||x.desc):x.desc)}</div>
             ${meta.length?`<div class="cat-meta">${meta.join(' · ')}</div>`:''}
           </div>
           <div class="cat-act">
             ${canToggle?`<button class="switch-btn ${on?'':'off'}" data-tog-kind="${esc(x.kind)}" data-tog-target="${esc(x.tomlKey||x.name)}" data-tog-next="${on?'0':'1'}">${on?L('Вкл','On'):L('Выкл','Off')}</button>`:
-              `<span style="color:var(--muted)">${ic('chevron-right',16)}</span>`}
+              `<span style="color:var(--muted)">${ic(x.manageable||x.pluginRule&&x.provider==='external'?'pencil':'chevron-right',16)}</span>`}
           </div>
         </div>`
       }).join('')}</div>`:''}
@@ -1252,8 +1328,9 @@ function renderConnected(){
     </div>
     <div class="row">
       <label class="search-pill grow">${ic('search',16)}<input id="invSearch" type="search" aria-label="${L('Поиск','Search')}" placeholder="${L('Имя или путь','Name or path')} · Ctrl+K" value="${esc(invQuery)}"></label>
+      <button class="filter-toggle icon-btn" data-filters="inv" aria-expanded="${invFilters}" title="${L('Фильтры','Filters')}" aria-label="${L('Фильтры','Filters')}">${ic('sliders-horizontal',16)}${[invSource,invScope].filter(x=>x!=='all').length||''}</button>
     </div>
-    <div class="axis-filters">
+    <div class="axis-filters" ${invFilters?'':'hidden'}>
       ${filter('invSource',L('Источник','Origin'),sources,invSource)}
       ${filter('invScope',L('Область','Scope'),scopes,invScope)}
     </div>
@@ -1302,7 +1379,7 @@ function renderOverlay(){
       <div class="drawer-bar">
         <button class="btn-soft" data-close-ov="1">${ic('arrow-left',14)} ${L('Назад','Back')}</button>
         <b class="grow cut" style="font-size:14.5px">${esc(trText(f.title))}</b>
-        ${f.path?`<button class="btn-soft" data-reveal="${esc(f.path)}">${ic('folder-open',13)} ${L('Папка','Folder')}</button>`:''}
+        ${!embedded&&f.path?`<button class="btn-soft" data-reveal="${esc(f.path)}">${ic('folder-open',13)} ${L('Папка','Folder')}</button>`:''}
         ${f.path?`<button class="icon-btn" data-copy="${esc(f.path)}" title="${L('Копировать путь','Copy path')}">${ic('copy',14)}</button>`:''}
       </div>
       ${from}
@@ -1314,8 +1391,9 @@ function renderOverlay(){
         <div class="drawer-path">${esc(f.path)}</div>
         <textarea id="fileArea" class="codebox" spellcheck="false" ${f.editing?'':'readonly'}></textarea>
         <div class="row" style="justify-content:space-between;flex-wrap:wrap">
-          <span style="font-size:12px;color:var(--sub)">${f.editable?(f.editing?L('Правка · перед записью покажем diff и создадим бэкап','Editing · diff preview and backup before saving'):L('Файл доступен для редактирования','Editable file')):L('Только чтение (управляется самим приложением)','Read-only (managed by the host app)')}</span>
-          ${f.editable?`<div class="row" style="gap:6px">${f.editing?`<button id="cancelEditBtn" class="btn-soft">${L('Отмена','Cancel')}</button>`:''}<button id="editBtn" class="btn-primary">${f.editing?L('Проверить и сохранить','Review & save'):L('Изменить файл','Edit file')}</button></div>`:''}
+          ${f.editable&&source?.plugin&&source?.kind==='rule'?`<span class="plugin-warning">${L('Обновление плагина может перезаписать правки.','Plugin updates may overwrite your changes.')}</span>`:''}
+          <span style="font-size:12px;color:var(--sub)">${f.editable?(f.editing?L('Ctrl+S · Просмотр изменений','Ctrl+S · Review changes'):L('Файл доступен для редактирования','Editable file')):L('Только чтение (управляется самим приложением)','Read-only (managed by the host app)')}</span>
+          ${f.editable?`<div class="row file-actions" style="gap:6px">${f.manageable&&!f.editing?`<button class="danger" data-delete>${L('Удалить','Delete')}</button>`:''}${f.editing?`<button id="cancelEditBtn" class="btn-soft">${L('Отмена','Cancel')}</button>`:''}<button id="editBtn" class="btn-primary">${f.editing?L('Проверить и сохранить','Review & save'):L('Изменить файл','Edit file')}</button></div>`:''}
         </div>
       `}
     </div>`
@@ -1352,10 +1430,16 @@ function draw(preserveScroll=false){
     box.innerHTML=renderOverlay()
     if(overlay.type==='file'&&(overlay.mode||'file')==='file'){
       const ta=$('#fileArea');ta.value=editState.current
+      ta.onkeydown=e=>{
+        if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){
+          e.preventDefault()
+          if(dirty&&!ta.readOnly)saveEditedFile()
+        }
+      }
       ta.oninput=()=>{editState.current=ta.value;dirty=ta.value!==editState.original;host(dirty?'dirty':'clean');if($('#editBtn'))$('#editBtn').disabled=editState.editing&&!dirty}
       if(editState.editing){ta.focus();if($('#editBtn'))$('#editBtn').disabled=!dirty}
       if($('#editBtn'))$('#editBtn').onclick=saveEditedFile
-      if($('#cancelEditBtn'))$('#cancelEditBtn').onclick=()=>{editState.current=editState.original;editState.editing=false;dirty=false;host('clean');draw()}
+      if($('#cancelEditBtn'))$('#cancelEditBtn').onclick=()=>{if(editState.scope)return closeOverlay();editState.current=editState.original;editState.editing=false;dirty=false;host('clean');draw()}
     }
     return
   }
@@ -1392,6 +1476,65 @@ function draw(preserveScroll=false){
   }
 }
 
+async function addInstruction(){
+  const targets=rep.ruleTargets
+  const prompt=askDialog({title:L('Добавить инструкцию','Add instruction'),
+    note:L('Выберите область действия. В существующий файл можно дописать правило.','Choose a scope. Existing files open for appending.'),
+    okText:L('Продолжить','Continue')})
+  $('#dlgBody').innerHTML=targets.map((t,i)=>`<label class="target-row">
+    <input type="radio" name="scope" value="${i}" ${i?'':'checked'}>
+    <span><b>${t.scope==='global'?L('Все проекты','All projects'):L('Этот проект','This project')}</b>
+      · ${t.exists?L('Дополнить','Append'):L('Создать','Create')}<small>${esc(t.path)}</small></span></label>`).join('')
+  if(!await prompt)return
+  const target=targets[+$('#dlgBody input:checked').value]
+  returnTop=$('#main').scrollTop
+  const name=target.path.split(/[\\/]/).pop()
+  if(target.exists){
+    const rule=rep.inv.rules.find(r=>r.path?.toLowerCase()===target.path.toLowerCase()&&r.manageable)
+    if(!rule?.key)throw Error(L('Файл недоступен. Обновите список.','File unavailable. Refresh the list.'))
+    await openFileOverlay(rule.key,name,{source:rule})
+    if(!editState?.editable)return
+    editState.editing=true
+    draw()
+    const area=$('#fileArea')
+    area.setSelectionRange(area.value.length,area.value.length)
+    area.scrollTop=area.scrollHeight
+  }else{
+    editState={title:name,path:target.path,scope:target.scope,editable:true,original:'',current:'',editing:true}
+    overlay={type:'file',source:{kind:'rule',provider:'user',appliesTo:target.scope}}
+    draw()
+  }
+}
+
+async function changeFiles(op,data){
+  if(writing)return
+  writing=true
+  ++serial;deferredSnap=null
+  try{
+    const result=await api(op,{...data,id:rep.id})
+    if(op==='delete')lastDeleted={...result,id:rep.id,name:editState.title}
+    if(op==='restore')lastDeleted=null
+    dirty=false;host('clean')
+    overlay=editState=null;tab='context'
+    if(op==='create'){ctxCat='rules';ctxQuery='';ctxSource=ctxScope='all';ctxMode='session'}
+    try{rep=await api('inspect',{app,id:rep.id,follow:false})}finally{draw()}
+    toast(op==='delete'?L('Удалено. Копия сохранена в Pure.','Deleted. Pure kept a backup.'):
+      L('Сохранено на диске. Агент увидит изменения при следующем чтении.','Saved. Changes apply when the agent reads the file again.'))
+  }finally{writing=false}
+}
+
+async function deleteInstruction(){
+  const f=editState
+  if(!f?.manageable||f.editing)return
+  const note=L('Удаляется только этот файл. Pure сохранит копию для восстановления.','Only this file will be deleted. Pure will keep a recoverable copy.')
+  if(await askDialog({title:L('Удалить файл?','Delete file?'),note:f.path+'\n'+note,okText:L('Удалить','Delete')}))
+    await changeFiles('delete',{key:f.key,version:f.version})
+}
+
+async function restoreInstruction(){
+  if(lastDeleted?.id===rep.id)await changeFiles('restore',{key:lastDeleted.undo})
+}
+
 async function openFileOverlay(key,title,extra={}){
   if(!await guardDirty())return
   const n=++serial;deferredSnap=null
@@ -1405,33 +1548,42 @@ async function openFileOverlay(key,title,extra={}){
   }
   if(n!==serial)return
   const normText=data.text.replace(/\r\n/g,'\n')
-  editState={key,title,path:data.path,version:data.version,editable:data.editable,original:normText,current:normText,editing:false}
+  editState={key,title,manageable:[...rep.inv.rules,...rep.inv.skills].some(x=>x.key===key&&x.manageable),path:data.path,version:data.version,editable:data.editable,original:normText,current:normText,editing:false}
   overlay={type:'file',mode:'file',...extra}
   draw()
 }
 
 async function saveEditedFile(){
   const f=editState
-  if(!f)return
+  if(!f||writing)return
   if(!f.editing){f.editing=true;draw();return}
+  if(f.scope){
+    if(!f.current.trim())return toast(L('Введите текст инструкции','Enter an instruction'))
+    if(await askDialog({title:L('Создать файл?','Create file?'),note:f.path,diff:f.current,okText:L('Создать','Create')}))
+      await changeFiles('create',{scope:f.scope,text:f.current})
+    return
+  }
   const a=f.original.split('\n'),z=f.current.split('\n')
   let i=0;while(i<a.length&&i<z.length&&a[i]===z[i])i++
   while(a.length>i&&z.length>i&&a.at(-1)===z.at(-1)){a.pop();z.pop()}
-  const diff=[...a.slice(i).map(x=>'− '+x),...z.slice(i).map(x=>'+ '+x)].join('\n')
-  const ok=await askDialog({title:L('Сохранить изменения на диск?','Save changes to disk?'),note:L(`${f.path} (строка ${i+1}). Будет создана резервная копия.`,`${f.path} (line ${i+1}). A backup will be created.`),diff,okText:L('Сохранить','Save')})
+  const diff=[...a.slice(i).map(x=>'-'+x),...z.slice(i).map(x=>'+'+x)].join('\n')
+  const ok=await askDialog({title:L('Сохранить изменения на диск?','Save changes to disk?'),note:L(`${f.path} (строка ${i+1}). Будет создана резервная копия.`,`${f.path} (line ${i+1}). A backup will be created.`),diff,review:true,okText:L('Сохранить','Save')})
   if(!ok)return
   const btn=$('#editBtn');if(btn)btn.disabled=true
   const n=++serial;deferredSnap=null
   try{
+    writing=true
+    $('#fileArea').readOnly=true
     const res=await api('save',{key:f.key,version:f.version,text:f.current})
     if(n!==serial)return
     f.version=res.version;f.original=f.current;f.editing=false;dirty=false;host('clean')
-    toast(L('Файл сохранён (резервная копия создана)','File saved (backup created)'))
+    toast(L('Сохранено. Изменения вступят в силу при следующем чтении файла.','Saved. Changes apply when the file is next read.'))
     try{
       const fresh=await api('inspect',{id:rep.id,app,follow:false})
       if(n===serial)rep=fresh
     }catch{}
   }finally{
+    writing=false
     if(btn)btn.disabled=false
     if(n===serial)draw()
   }
@@ -1459,6 +1611,16 @@ $('#main').addEventListener('keydown',e=>{
 
 $('#main').addEventListener('click',async e=>{
   const t=e.target
+  if(writing)return
+  const filter=t.closest('[data-filters]')
+  if(filter){
+    if(filter.dataset.filters==='ctx')ctxFilters=!ctxFilters
+    else invFilters=!invFilters
+    draw();$('#main [data-filters]')?.focus();return
+  }
+  if(t.closest('[data-new-rule]'))return addInstruction()
+  if(t.closest('[data-delete]'))return deleteInstruction()
+  if(t.closest('[data-undo]'))return restoreInstruction()
   const cmode=t.closest('[data-cmode]')
   if(cmode){
     ctxMode=cmode.dataset.cmode;ctxCollapsedOverrides.clear()
@@ -1527,7 +1689,7 @@ $('#main').addEventListener('click',async e=>{
     const x=rep.instructions?.[+instBtn.dataset.inst]
     if(!x)return
     returnTop=$('#main').scrollTop
-    if(!embedded&&x.fileKey)await openFileOverlay(x.fileKey,x.name,x.evidence==='log'?{mode:'call',callDetail:x.text,tokens:x.tokens,source:x}:{source:x})
+    if(x.fileKey)await openFileOverlay(x.fileKey,x.name,x.evidence==='log'?{callDetail:x.text,tokens:x.tokens,source:x}:{source:x})
     else{overlay={type:'text',title:x.name,source:x,sub:`${trText(x.sub)} · ≈${num(x.tokens)} ${L('токенов','tokens')}`,text:x.text||L('Нет содержимого','No content'),path:x.filePath};draw()}
     return
   }
@@ -1587,17 +1749,17 @@ $('#main').addEventListener('click',async e=>{
     const x=rep.inv[cat]?.[+idx]
     if(!x)return
     returnTop=$('#main').scrollTop
-    if(x.logOnly&&x.instructionIndex!=null){
+    if(!x.key&&x.logOnly&&x.instructionIndex!=null){
       const entry=rep.instructions[x.instructionIndex]
       overlay={type:'text',title:x.name,source:x,text:entry.text,sub:entry.sub};draw();return
     }
-    const schemaEntry=x.schemaIndex!=null?rep.instructions?.[x.schemaIndex]:null
-    if(!embedded&&x.key)await openFileOverlay(x.key,x.name,schemaEntry?{source:x,callDetail:schemaEntry.text,tokens:schemaEntry.tokens}:{source:x})
+    const schemaEntry=rep.instructions?.[x.schemaIndex??x.instructionIndex]
+    if(x.key)await openFileOverlay(x.key,x.name,schemaEntry?{source:x,callDetail:schemaEntry.text,tokens:schemaEntry.tokens}:{source:x})
     else if(schemaEntry){
       overlay={type:'text',title:x.name,source:x,sub:`${trText(schemaEntry.sub)} · ≈${num(schemaEntry.tokens)} ${L('токенов','tokens')}`,text:schemaEntry.text,path:x.path};draw()
     }else{
       const desc=isEn()?(x.descEn||x.desc):x.desc
-      const info=[desc,x.recordedPath,x.tools?.length?L('Инструменты:\n• ','Tools:\n• ')+x.tools.join('\n• '):'',x.path?L('Путь: ','Path: ')+x.path:''].filter(Boolean).join('\n\n')
+      const info=[x.kind==='rule'&&x.recordedPath?L('Файл недоступен. Путь сохранён в журнале.','File unavailable. Path recorded in log.'):desc,x.recordedPath,x.tools?.length?L('Инструменты:\n• ','Tools:\n• ')+x.tools.join('\n• '):'',x.path?L('Путь: ','Path: ')+x.path:''].filter(Boolean).join('\n\n')
       overlay={type:'text',title:x.name,source:x,text:info,path:x.path};draw()
     }
     return
@@ -1682,13 +1844,14 @@ async function refresh(manual=false){
   if(!await guardDirty())return
   const n=++serial;deferredSnap=null
   try{
+    document.body.classList.add('loading')
     warmed=''
     const lst=await api('list')
     if(n!==serial)return
     if(lst.icons&&!Object.keys(ICONS).length){ICONS=lst.icons;setupChromeIcons()}
     if((!embedded||!rep)&&(lst.lang==='ru'||lst.lang==='en'))lang=lst.lang
     applyChromeLang()
-    sessions=visibleSessions(lst.sessions);running=lst.running;loadErr=''
+    sessions=lst.sessions;running=lst.running;loadErr=''
     if(lst.error&&manual)toast(lst.error)
     let nextApp=app
     if(!rep){
@@ -1701,6 +1864,7 @@ async function refresh(manual=false){
     const data=await api('inspect',{id:embedded||nextApp===app?keepId:'',app:nextApp,follow:followSession})
     if(n!==serial)return
     if(data.id!==rep?.id)clearMsgState()
+    if(embedded&&!data.id&&!rep)tab='sessions'
     overlay=null;editState=null;rep=data;app=rep.app;draw()
     if(followSession&&followApp&&APP_ICON[lastDockRaw]&&app!==lastDockRaw&&!window.purePreferredApp)await switchApp(lastDockRaw)
     if(manual)toast(L('Обновлено','Refreshed'))
@@ -1708,10 +1872,9 @@ async function refresh(manual=false){
     if(n!==serial)return
     loadErr=L('Не удалось загрузить данные: ','Failed to load data: ')+(e?.message||String(e))
     draw();toast(loadErr)
-  }
+  }finally{document.body.classList.remove('loading')}
 }
 
-const visibleSessions=arr=>embeddedThread?arr.filter(s=>s.id===embeddedThread):arr
 const sessSig=arr=>arr.map(s=>`${s.id}:${s.time}:${s.title}`).join('|')
 let hostHidden=false,warmed=''
 async function warm(){
@@ -1722,25 +1885,45 @@ async function warm(){
   if(!data.more)warmed=key
 }
 if(!embedded)setInterval(warm,1200)
-setInterval(async()=>{
+let rebind=null
+window.pureRebind=apply=>{
+  rebind=apply
+  window.pureSync()
+}
+window.pureSync=()=>syncPanel().catch(e=>toast(e.message))
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)window.pureSync()})
+async function syncPanel(){
+  if(writing)return
+  if(rebind&&!dirty&&!$('#dlg').open){
+    rebind();rebind=null
+    embeddedThread=window.pureThreadId
+    pinnedId=embeddedThread;followSession=true
+    rep=overlay=editState=null;clearMsgState();draw()
+    return refresh()
+  }
   if(hostHidden||document.hidden||(tab==='chat'&&findOpen)||pointerDown||dirty||overlay||$('#dlg').open||Object.keys(pending).length||!rep)return
   if(followSession&&followApp&&pendingApp&&pendingApp!==app)return switchApp(pendingApp)
   const cur=serial,curApp=app
   const x=await api('poll',{id:followSession?rep.id:pinnedId,app:curApp,follow:followSession,overview:true,full:tab==='sessions',hash:rep.hash||''})
-  if(cur!==serial||curApp!==app||dirty||overlay||(tab==='chat'&&findOpen))return
+  if(cur!==serial||curApp!==app||dirty||overlay||$('#dlg').open||(tab==='chat'&&findOpen))return
   const sessChanged=sessSig(sessions)!==sessSig(x.sessions)
-  sessions=visibleSessions(x.sessions);running=x.running
+  sessions=x.sessions;running=x.running
   if(sessChanged)warmed=''
   if(x.snapshot){
     if(pointerDown){deferredSnap={snap:x.snapshot,serial:cur,app:curApp};return}
-    if(x.snapshot.id!==rep.id)clearMsgState()
-    rep=x.snapshot;draw(true)
+    const changed=x.snapshot.id!==rep.id
+    if(changed){
+      clearMsgState()
+      if(!rep.id&&x.snapshot.id&&tab==='sessions'&&!sessQuery)tab='chat'
+    }
+    rep=x.snapshot;draw(!changed)
   }else if(sessChanged&&tab==='sessions'&&!pointerDown){
     const r=$('#sessResults');if(r)r.innerHTML=renderSessionResults()
     renderHeader()
   }else{
     renderHeader()
   }
-},6000)
+}
+setInterval(window.pureSync,embedded?2500:6000)
 
 refresh()

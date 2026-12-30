@@ -4,7 +4,7 @@
   "icon": "pure.png",
   "description": "Local session inspector for Codex, Antigravity and Claude Code",
   "publisher": "pure-local",
-  "version": "0.3.1",
+  "version": "0.3.4",
   "license": "SEE LICENSE IN LICENSE",
   "engines": {"vscode": "^1.90.0"},
   "extensionKind": ["ui"],

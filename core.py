@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import sqlite3
 import subprocess
 import sys
@@ -26,6 +27,7 @@ UUID_RE = re.compile(r'^[a-fA-F0-9-]{36}$')
 sessions = {}
 ICONS_CACHE = None
 PROMPT_CACHE = {}
+SESSION_DIRS = {}
 LAST_TASKS = (0.0, {'Codex': False, 'Antigravity': False, 'Claude Code': False})
 
 
@@ -139,6 +141,7 @@ def probe_session(app, path):
             t = a.get('type')
             p = a.get('payload') if isinstance(a.get('payload'), dict) else {}
             if t == 'session_meta':
+                SESSION_DIRS[k] = p.get('cwd') or ''
                 src = p.get('source')
                 if (isinstance(src, dict) and 'subagent' in src) or (isinstance(src, str) and 'subagent' in src.lower()):
                     subagent = True
@@ -158,6 +161,8 @@ def probe_session(app, path):
                         val = clean(ls[0], 80)
                         break
         elif app == 'Claude Code':
+            if a.get('cwd'):
+                SESSION_DIRS[k] = a['cwd']
             if a.get('isSidechain') is True:
                 subagent = True
                 break
@@ -215,7 +220,7 @@ def list_sessions(include_icons=True):
             if is_sub and key != ACTIVE:
                 continue
             title = titles.get(key) or ('Текущая сессия' if key == ACTIVE else '') or prompt or ('Чат · '+key[:8])
-            sessions[key] = dict(id=key, app=provider, title=title, time=st.st_mtime, path=str(f), cwd='')
+            sessions[key] = dict(id=key, app=provider, title=title, time=st.st_mtime, path=str(f), cwd=SESSION_DIRS.get((provider, str(f)), ''))
     err = ''
     db = A/'conversation_summaries.db'
     if safe_is_file(db):
@@ -279,6 +284,91 @@ def list_sessions(include_icons=True):
     return out
 
 
+def codex_sidebar_route(root):
+    """Read only the latest local sidebar route, never infer focus from RPC traffic."""
+    today = datetime.date.today()
+    for day in (today, today - datetime.timedelta(days=1)):
+        folder = root / day.strftime('%Y/%m/%d')
+        logs = list(folder.glob('codex-desktop-*-t0-*.log'))
+        if not logs:
+            continue
+        # Renderer helpers share the launch UUID and can write after the main process.
+        logs.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        launch = logs[0].name[:len('codex-desktop-') + 36]
+        for log in logs:
+            if not log.name.startswith(launch):
+                continue
+            with log.open('rb') as f:
+                f.seek(max(0, log.stat().st_size - 524288))
+                for line in reversed(f.read().splitlines()):
+                    if b' IAB_LIFECYCLE received browser sidebar owner sync ' not in line:
+                        continue
+                    route = re.search(rb' ownerRoutePath=([^ ]+)', line)
+                    if route:
+                        value = route[1].decode('ascii', 'ignore')
+                        return value[7:] if value.startswith('/local/') and UUID_RE.fullmatch(value[7:]) else ''
+        break
+    return None
+
+
+def window_title(app):
+    """Only consider visible windows owned by the requested client."""
+    if os.name != 'nt':
+        return ''
+    from ctypes import wintypes as w
+    user = ctypes.WinDLL('user32')
+    kernel = ctypes.WinDLL('kernel32')
+    kernel.OpenProcess.restype = w.HANDLE
+    user.GetForegroundWindow.restype = w.HWND
+    foreground = user.GetForegroundWindow()
+    names = {'Antigravity': ('antigravity.exe', 'antigravity ide.exe'), 'Claude Code': ('claude.exe',)}
+    titles = []
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def visit(hwnd, _):
+        handle = w.HWND(hwnd)
+        if not user.IsWindowVisible(handle) or not user.GetWindowTextLengthW(handle):
+            return True
+        pid = w.DWORD()
+        user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+        process = kernel.OpenProcess(0x1000, False, pid)
+        if not process:
+            return True
+        try:
+            path = ctypes.create_unicode_buffer(1024)
+            size = w.DWORD(len(path))
+            if kernel.QueryFullProcessImageNameW(w.HANDLE(process), 0, path, ctypes.byref(size)) and Path(path.value).name.lower() in names.get(app, ()):
+                title = ctypes.create_unicode_buffer(512)
+                user.GetWindowTextW(handle, title, len(title))
+                titles.append((hwnd == foreground, title.value))
+        finally:
+            kernel.CloseHandle(w.HANDLE(process))
+        return True
+
+    user.EnumWindows(visit, 0)
+    return titles[0][1] if len(titles) == 1 else next((t for focused, t in titles if focused), '')
+
+
+def focused_session(app, items):
+    if app == 'Codex':
+        root = APPDATA.parent / 'Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Local/Codex/Logs'
+        try:
+            route = codex_sidebar_route(root)
+        except OSError:
+            return None
+        if route is not None:
+            return route if any(s['id'] == route for s in items) else ''
+        return None
+    title = window_title(app).strip()
+    if not title:
+        return None
+    truncated = title.endswith(('...', '…'))
+    prefix = title.rstrip('.…')
+    matches = [s for s in items if s['title'] == title or
+               (truncated and len(prefix) >= 12 and s['title'].startswith(prefix))]
+    return matches[0]['id'] if len(matches) == 1 else None
+
+
 def select_session(q):
     sid = q.get('id') if isinstance(q.get('id'), str) else ''
     app = q.get('app')
@@ -301,6 +391,115 @@ def select_session(q):
     return candidates[0] if candidates else current, 'recent'
 
 
+def instruction_targets(app, cwd):
+    """Only offer instruction paths the selected host discovers automatically."""
+    home, name = {'Codex': (C, 'AGENTS.md'), 'Antigravity': (G, 'GEMINI.md'),
+                  'Claude Code': (L, 'CLAUDE.md')}[app]
+    project = harness.find_project_root(cwd)
+    targets = []
+    for scope, folder in (('project', project), ('global', home)):
+        if not folder or not folder.is_dir() or str(folder).startswith('//') or folder.drive.startswith(chr(92)):
+            continue
+        path = folder / name
+        override = folder / 'AGENTS.override.md'
+        if app == 'Codex' and safe_is_file(override) and harness.read(override).strip():
+            path = override
+        targets.append(dict(scope=scope, path=str(path), exists=path.exists()))
+    return targets
+
+
+def user_markdown(item, cwd):
+    """A transcript may list arbitrary paths. Accept user skill trees only."""
+    registered = FILES.get(item.get('key'))
+    if not registered or not registered[1] or item.get('provider') != 'user' or item.get('plugin'):
+        return False
+    path = registered[0]
+    if path.suffix.lower() not in ('.md', '.mdc') or '.system' in path.parts:
+        return False
+    if item['kind'] == 'rule':
+        return True  # Rules are enumerated by the host inventory, never by log paths.
+    if path.name.lower() != 'skill.md':
+        return False
+    roots = [base / 'skills' for base in (C, G, L, H/'.agents', H/'.gemini')]
+    if cwd:
+        roots.extend(b / sub / 'skills' for b in (Path(cwd), *Path(cwd).parents)
+                     for sub in ('.agents', '.agent', '.claude', '.codex'))
+    return any(path.is_relative_to(root) for root in roots)
+
+
+def _new_markdown(path, data):
+    if len(data) > 2_000_000 or b'\0' in data:
+        raise ValueError('Нужен непустой текст до 2 МБ')
+    if path.parent.is_symlink() or path.parent.resolve() != path.parent.absolute():
+        raise ValueError('Недоступная папка или ссылка')
+    try:
+        with path.open('xb') as f:
+            f.write(data)
+    except FileExistsError:
+        raise ValueError('Файл уже существует. Обновите список и откройте его для правки.')
+    return dict(path=str(path), version=hashlib.sha256(data).hexdigest())
+
+
+def manage_markdown(q, state):
+    op = q['op']
+    if not state.get('id') or state['id'] != q.get('id'):
+        raise ValueError('Обновите список инструкций')
+    if op == 'create':
+        target = next((t for t in state['targets'] if t['scope'] == q.get('scope')), None)
+        if not target or target['exists'] or not isinstance(q.get('text'), str) or not q['text'].strip():
+            raise ValueError('Обновите список инструкций')
+        path = Path(target['path'])
+        if target not in instruction_targets(state['app'], state['cwd']):
+            raise ValueError('Папка или файл изменились. Обновите список.')
+        return _new_markdown(path, q['text'].encode('utf-8'))
+    if op == 'restore':
+        deleted = state.get('deleted')
+        if not deleted or q.get('key') != deleted[0]:
+            raise ValueError('Восстановление недоступно')
+        _, path, backup, version = deleted
+        raw = backup.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != version:
+            raise ValueError('Резервная копия изменилась')
+        result = _new_markdown(path, raw)
+        state.pop('deleted')
+        return result
+    key = q.get('key')
+    if not isinstance(key, str) or key not in state['managed'] or key not in FILES:
+        raise ValueError('Файл недоступен')
+    path, editable = FILES[key]
+    if not editable or not _is_safe_regular(path, safe_stat(path)) or path.parent.resolve() != path.parent:
+        raise ValueError('Файл недоступен для удаления')
+    raw = path.read_bytes()
+    version = hashlib.sha256(raw).hexdigest()
+    if op != 'delete' or version != q.get('version'):
+        raise ValueError('Файл изменился на диске. Откройте заново.')
+    nonce = secrets.token_hex(12)
+    backup = APPDATA/'Deleted'/nonce/path.name
+    backup.parent.mkdir(parents=True)
+    backup.write_bytes(raw)
+    backup.with_name('original-path.txt').write_text(str(path), encoding='utf-8')
+    if not _is_safe_regular(path, safe_stat(path)) or path.read_bytes() != raw:
+        raise ValueError('Файл изменился на диске')
+    path.unlink()
+    state['deleted'] = (nonce, path, backup, version)
+    return dict(undo=nonce, backup=str(backup))
+
+
+def update_editor(state, rep):
+    if state.get('id') != rep['id'] or state.get('app') != rep['app']:
+        state.clear()
+    state.update(id=rep['id'], app=rep['app'], cwd=rep['cwd'], targets=rep['ruleTargets'],
+                 managed={it['key'] for group in ('rules', 'skills') for it in rep['inv'][group]
+                          if it.get('manageable')})
+
+
+DESKTOP_EDITOR = {}
+
+
+def desktop_markdown(q):
+    return manage_markdown(q, DESKTOP_EDITOR)
+
+
 def inspect_target(q, selected=None):
     if not sessions:
         list_sessions(include_icons=False)
@@ -318,6 +517,18 @@ def inspect_target(q, selected=None):
     overrides = overrides if isinstance(overrides, dict) else {}
     rep = harness.report(app, s['id'] if s else '', s.get('path', '') if s else '',
                          s.get('cwd', '') if s else '', history, overrides)
+    rep['ruleTargets'] = instruction_targets(app, rep['cwd']) if rep['id'] else []
+    for group in ('rules', 'skills'):
+        for item in rep['inv'][group]:
+            item['manageable'] = user_markdown(item, rep['cwd'])
+            if group == 'rules' and item.get('key') and item.get('plugin'):
+                registered = FILES.get(item['key'])
+                path = Path(item['path'])
+                if (registered and registered[0] == path and path.suffix.lower() == '.md'
+                        and path.parent.name == 'rules' and path.parent.parent.parent.name == 'plugins'):
+                    item['pluginRule'] = True
+    if __name__ == '__main__':
+        update_editor(DESKTOP_EDITOR, rep)
     fp = rep.pop('_fp', '')
     rep['session'] = s or dict(
         id='', app=app, title='Без активного чата (только конфиг на диске)', time=0, cwd='')
@@ -687,7 +898,7 @@ def set_lang(q):
 
 
 OPS = {'warm': warm_history, 'list': lambda q: list_sessions(
-    True), 'poll': poll, 'inspect': inspect_target, 'read': fileop, 'save': fileop, 'toggle': toggle_codex, 'set_limit': set_limit, 'set_lang': set_lang, 'reveal': reveal}
+    True), 'create': desktop_markdown, 'delete': desktop_markdown, 'restore': desktop_markdown, 'poll': poll, 'inspect': inspect_target, 'read': fileop, 'save': fileop, 'toggle': toggle_codex, 'set_limit': set_limit, 'set_lang': set_lang, 'reveal': reveal}
 
 if __name__ == '__main__':
     for line in sys.stdin:

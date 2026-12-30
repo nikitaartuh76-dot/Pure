@@ -15,6 +15,25 @@ import session_event
 from unittest.mock import patch
 
 
+def check_active_window():
+    sid = '11111111-1111-4111-8111-111111111111'
+    with tempfile.TemporaryDirectory() as td:
+        folder = Path(td) / core.datetime.date.today().strftime('%Y/%m/%d')
+        folder.mkdir(parents=True)
+        log = folder / f'codex-desktop-{sid}-100-t0-test.log'
+        prefix = 'test IAB_LIFECYCLE received browser sidebar owner sync ownerRoutePath='
+        log.write_text(prefix + '/local/' + sid + ' windowId=1')
+        (folder / f'codex-desktop-{sid}-200-t0-test.log').write_text('renderer')
+        assert core.codex_sidebar_route(Path(td)) == sid
+        with log.open('a') as f:
+            f.write(chr(10) + prefix + '/local/client-new-thread:pending windowId=1')
+        assert core.codex_sidebar_route(Path(td)) == ''
+    item = {'id': sid, 'title': 'A long conversation title'}
+    with patch.object(core, 'window_title', return_value='A long conversation...'):
+        assert core.focused_session('Antigravity', [item]) == sid
+        assert core.focused_session('Antigravity', [item, item]) is None
+
+
 def check_session_follow():
     with tempfile.TemporaryDirectory() as td, patch.object(core, 'APPDATA', Path(td)), patch.object(core, 'sessions', {}):
         folder = Path(td)
@@ -130,10 +149,14 @@ def check_rpc():
             rep = rpc(i, 'inspect', app=app)
             assert rep['app'] == app and set(rep['inv']) == {'rules', 'skills', 'plugins', 'mcp', 'hooks', 'tools'}
             assert 'messages' in rep and 'instructions' in rep and 'advice' not in rep
-            k = next((r['key'] for r in rep['inv']['rules'] if r['key']), '')
-            if k:
-                fd = rpc(10 + i, 'read', key=k)
-                assert fd['text'] and fd['version']
+            rule = next((r for r in rep['inv']['rules'] if r.get('key')), None)
+            if rule:
+                fd = rpc(10 + i, 'read', key=rule['key'])
+                assert fd['version'] and isinstance(fd['text'], str)
+                if rule.get('state') == 'empty':
+                    assert not fd['text'].strip()
+                else:
+                    assert fd['text']
         polled = rpc(30, 'poll', app='Antigravity', overview=True)
         assert 'snapshot' in polled and polled['snapshot']['app'] == 'Antigravity' and polled['snapshot'].get(
             'hash')
@@ -842,7 +865,7 @@ def check_context_model():
         assert.deepEqual(byA['system-context'].items.map(x=>x.name), ['Системный промпт и инструменты Antigravity'])
 
         // 3. Filtering, used mode & autoExpand + empty session
-        const f1=filterContextGroups(m, {cat:'tools', source:'external', scope:'project', query:''})
+        const f1=filterContextGroups(m, {cat:'mcp', source:'external', scope:'project', query:''})
         assert.equal(f1.autoExpand, true)
         assert.deepEqual(f1.groups.map(g=>g.id), ['mcp-external'])
         const f2=filterContextGroups(m, {cat:'all', source:'all', scope:'all', query:'usr-3'})
@@ -912,6 +935,88 @@ def check_context_model():
     assert "if(tab==='chat'||tab==='context'){tab='connected';draw()}" in js
 
 
+def check_instruction_links_and_reviews():
+    from parsers import evidence
+    from parsers.common import add_call
+    import mcp_server
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        repo = root/'repo'
+        (repo/'.git').mkdir(parents=True)
+        config = root/'profile'
+        external = config/'plugins'/'example'/'rules'/'AGENTS.md'
+        nested = repo/'src'/'AGENTS.md'
+        other = root/'other'/'AGENTS.md'
+        for path in (nested, external, other):
+            path.parent.mkdir(parents=True)
+            path.write_text('rule', encoding='utf8')
+        (config/'hooks.json').write_text('{"group":{"PreInvocation":[{}]}}')
+        with patch.multiple(harness, G=config, A=root/'runtime', H=root):
+            inv = harness.agy_inventory(str(repo))
+            assert inv['hooks'][0]['provider'] == 'user'
+            session = harness.blank()
+            for path in (nested, other, nested):
+                add_call(session, 'rule', 'AGENTS.md', path=str(path))
+            harness.include_read_rules('Antigravity', session, inv, str(repo))
+            assert len(inv['rules']) == 2
+            assert inv['rules'][1]['projectSubpath'] == 'src'
+            assert inv['rules'][1]['state'] == 'manual'
+            inst = harness.session_instructions('Antigravity', session, inv, str(repo))
+            msgs = harness.annotate(inv, session, [], str(repo))
+            report = dict(id='test', app='Antigravity', cwd=str(repo), inv=inv,
+                          instructions=inst, messages=msgs, ruleTargets=[], ctx={}, compactions=0)
+            with patch.object(harness, 'report', return_value=report):
+                rep = core.inspect_target({}, (dict(app='Antigravity', id='test', path='', cwd=str(repo)), 'pinned'))
+            panel = mcp_server._panel_snapshot(rep, {})
+            plugin, child = panel['inv']['rules'][:2]
+            assert plugin['key'] == panel['instructions'][0]['fileKey'] and not plugin['manageable']
+            assert child['manageable'] and child['key'] == panel['messages'][0]['calls'][0]['fileKey']
+            assert not panel['messages'][0]['calls'][1].get('fileKey')
+            (repo/'CLAUDE.local.md').write_text('personal')
+            with patch.object(harness, 'L', config):
+                assert harness.claude_inventory(str(repo))['rules'][0]['appliesTo'] == 'local'
+
+    edit = dict(kind='file_edit')
+    evidence.request(edit, dict(Edits=json.dumps([dict(Target='a\nb', Replacement='a\nc'),
+                                                  dict(Target='x', Replacement='')])))
+    assert edit['diff'] == ' a\n-b\n+c\n@@\n-x'
+    write = dict(kind='file_edit')
+    evidence.request(write, dict(Content='api_key=privatevalue\n'+'z'*18000))
+    assert write['previewClipped'] and 'privatevalue' not in write['writePreview']
+    partial = dict(kind='file_edit')
+    evidence.request(partial, dict(Edits='[{"Target":"a\n<truncated 2663 bytes>'))
+    evidence.response(partial, 'Applied 3 edits (+5/-3 lines).')
+    assert partial['sourceClipped'] and partial['reportedChanges'] == ['5', '3'] and 'diff' not in partial
+    delete = dict(kind='file_edit')
+    evidence.request(delete, {}, patch='*** Begin Patch\n*** Delete File: old.py\n*** End Patch')
+    assert 'old.py' in delete['diff']
+
+
+def check_markdown_scopes():
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td).resolve()
+        project = root / 'project'
+        project.mkdir()
+        (project/'.git').mkdir()
+        child = project/'src'
+        child.mkdir()
+        config = root/'config'
+        config.mkdir()
+        with patch.multiple(core, C=config, G=config, L=config, APPDATA=root/'store'):
+            for app, filename in [('Codex', 'AGENTS.md'), ('Antigravity', 'GEMINI.md'), ('Claude Code', 'CLAUDE.md')]:
+                targets = core.instruction_targets(app, str(child))
+                assert [t['path'] for t in targets] == [str(project/filename), str(config/filename)]
+                state = dict(id='test', targets=targets, cwd=str(child), app=app)
+                for target in targets:
+                    data = core.manage_markdown(dict(op='create', id='test', scope=target['scope'], text='Правило'), state)
+                    assert Path(data['path']).read_text('utf8') == 'Правило'
+                with patch.multiple(harness, C=config, G=config, L=config):
+                    rules = harness.INVENTORY[app](str(child), {})['rules']
+                    assert {t['path'] for t in targets} <= {it['path'] for it in rules}
+            (project/'AGENTS.override.md').write_text('override')
+            assert core.instruction_targets('Codex', str(child))[0]['path'] == str(project/'AGENTS.override.md')
+
+
 def check_mcp_server():
     import os, mcp_server
     # 1. Embedded HTML + JS syntax validation (both MCP bundle and IDE extension)
@@ -932,9 +1037,19 @@ def check_mcp_server():
         tid1 = '11111111-1111-4111-8111-111111111111'
         tid2 = '22222222-2222-4222-8222-222222222222'
         agy_id = '33333333-3333-4333-8333-333333333333'
+        project = tmp / 'work'
+        project.mkdir()
+        skill = chome / 'skills' / 'local-rule' / 'SKILL.md'
+        skill.parent.mkdir(parents=True)
+        skill.write_bytes(b'---\nname: local-rule\ndescription: Check code\n---\nRead tests')
+        builtin = chome / 'skills' / '.system' / 'managed' / 'SKILL.md'
+        builtin.parent.mkdir(parents=True)
+        builtin.write_bytes(skill.read_bytes())
+        rule_path = chome / 'AGENTS.md'
+        rule_path.write_bytes(b'old\r\n')
         for idx, tid in enumerate((tid1, tid2), 1):
             rows = [
-                {'timestamp': '2026-12-28T09:00:00Z', 'type': 'session_meta', 'payload': {'id': tid, 'cwd': str(tmp), 'source': 'vscode'}},
+                {'timestamp': '2026-12-28T09:00:00Z', 'type': 'session_meta', 'payload': {'id': tid, 'cwd': str(project), 'source': 'vscode'}},
                 {'timestamp': '2026-12-28T09:00:01Z', 'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': f'SECRET_PROMPT_{idx}'}},
                 {'timestamp': '2026-12-28T09:00:02Z', 'type': 'event_msg', 'payload': {'type': 'token_count', 'info': {'model_context_window': 100000, 'last_token_usage': {'input_tokens': idx * 15000}}}},
             ]
@@ -978,7 +1093,7 @@ def check_mcp_server():
 
             tools = rpc_call(2, 'tools/list')['result']['tools']
             by_name = {t['name']: t for t in tools}
-            assert set(by_name) == {'pure_inspector', 'pure_ui_rpc'}
+            assert set(by_name) == {'pure_inspector', 'pure_ui_rpc', 'pure_save_rule'}
             insp_meta = by_name['pure_inspector']['_meta']
             assert insp_meta['ui']['resourceUri'] == 'ui://pure/inspector.html'
             assert insp_meta['openai/ui']['entrypoints'] == [{'type': 'thread'}]
@@ -1024,6 +1139,54 @@ def check_mcp_server():
             l1 = rpc_call(15, 'tools/call', {'name': 'pure_ui_rpc', 'arguments': {'token': c1['token'], 'op': 'list'}})['result']['_meta']['pure']['result']['sessions']
             assert [x['id'] for x in l1] == [tid1]
 
+            assert by_name['pure_save_rule']['_meta']['ui']['visibility'] == ['app']
+            key = s1['inv']['rules'][0]['key']
+            def panel(name='pure_ui_rpc', **args):
+                return rpc_call(20, 'tools/call', {'name': name, 'arguments': {
+                    'token': c1['token'], 'id': tid1, 'key': key, 'op': 'read', **args}})['result']
+            assert panel(token=c2['token'], id=tid2).get('isError')
+            assert panel(key=str(rule_path)).get('isError')
+            version = panel()['_meta']['pure']['result']['version']
+            assert not panel('pure_save_rule', version=version, text='new\n').get('isError')
+            assert panel('pure_save_rule', version=version, text='lost').get('isError')
+            assert rule_path.read_bytes() == b'new\r\n'
+            # Previously unused user skills and host-owned entries have different permissions.
+            skill_row = next(x for x in s1['inv']['skills'] if x.get('path') == str(skill))
+            builtin_row = next(x for x in s1['inv']['skills'] if x.get('path') == str(builtin))
+            assert not builtin_row.get('key') and not builtin_row.get('manageable')
+            skey = skill_row['key']
+            sk_version = panel(key=skey)['_meta']['pure']['result']['version']
+            def mutate(action, **args):
+                return panel('pure_save_rule', action=action, **args)
+            assert mutate('create', scope='../', text='bad').get('isError')
+            assert mutate('create', scope='global', text='no overwrite').get('isError')
+            assert not mutate('create', scope='project', text='Test project').get('isError')
+            assert (project/'AGENTS.md').read_bytes() == b'Test project'
+            assert mutate('create', scope='project', text='again').get('isError')
+            assert mutate('delete', key=skey, version='stale').get('isError')
+            assert mutate('delete', key=skey, token=c2['token'], id=tid2, version=sk_version).get('isError')
+            assert mutate('delete', key=str(builtin), version=sk_version).get('isError')
+            deleted = mutate('delete', key=skey, version=sk_version)['_meta']['pure']['result']
+            assert not skill.exists() and Path(deleted['backup']).read_bytes() == builtin.read_bytes()
+            assert mutate('restore', key='invalid').get('isError')
+            assert not mutate('restore', key=deleted['undo']).get('isError')
+            assert skill.read_bytes() == builtin.read_bytes()
+            assert mutate('restore', key=deleted['undo']).get('isError')
+            assert panel(op='poll', token=tok_unbound, follow=True, activeId=tid2,
+                         overview=True)['_meta']['pure']['result']['snapshot']['id'] == tid2
+            logs = tmp / 'local/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Local/Codex/Logs'
+            day = logs / core.datetime.date.today().strftime('%Y/%m/%d')
+            day.mkdir(parents=True)
+            route = day / 'codex-desktop-test-t0-test.log'
+            for sid in (tid1, tid2, tid1):
+                route.write_text('test IAB_LIFECYCLE received browser sidebar owner sync ownerRoutePath=/local/' + sid)
+                result = panel(op='poll', follow=True, overview=True)['_meta']['pure']['result']
+                assert result['snapshot']['id'] == sid
+            assert panel().get('isError')  # Switching away revoked the earlier file handle.
+            changed = rpc_call(21, 'tools/call', {'name': 'pure_ui_rpc', '_meta': {'threadId': tid2},
+                'arguments': {'token': c1['token'], 'op': 'poll', 'follow': True, 'overview': True}})['result']
+            assert changed['_meta']['pure']['result']['snapshot']['id'] == tid2
+            assert panel().get('isError')
             # Invalid token & forbidden ops rejected
             assert rpc_call(16, 'tools/call', {'name': 'pure_ui_rpc', 'arguments': {'token': 'forged', 'op': 'list'}})['result'].get('isError') is True
             for bad_op in ('read', 'save', 'toggle', 'reveal', 'set_limit', 'set_lang'):
@@ -1039,7 +1202,10 @@ def check_mcp_server():
 
 
 if __name__ == '__main__':
+    check_instruction_links_and_reviews()
+    check_markdown_scopes()
     check_mcp_server()
+    check_active_window()
     check_session_follow()
     check_numbered_reads_and_schema_index()
     check_context_model()

@@ -16,11 +16,11 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import core  # noqa: E402
 
-SERVER_VERSION = '0.3.1'
+SERVER_VERSION = '0.3.4'
 RESOURCE_URI = 'ui://pure/inspector.html'
 RESOURCE_MIME = 'text/html;profile=mcp-app'
 VALID_APPS = ('Codex', 'Antigravity', 'Claude Code')
-ALLOWED_OPS = ('list', 'inspect', 'poll')
+ALLOWED_OPS = ('list', 'inspect', 'poll', 'read')
 SUPPORTED_PROTOCOLS = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05')
 MAX_TOKENS = 64
 TOKEN_TTL_SEC = 86400
@@ -65,7 +65,7 @@ def _detect_app_from_client(client_info):
 
 
 def _load_icon_data_uri():
-    for rel in ('icons/pure-mark.svg', 'docs/pure.svg'):
+    for rel in ('docs/pure.svg', 'icons/pure-mark.svg'):
         p = ROOT / rel
         if p.is_file():
             svg = p.read_text(encoding='utf-8-sig', errors='replace').strip()
@@ -75,6 +75,59 @@ def _load_icon_data_uri():
 
 ICON_URI = _load_icon_data_uri()
 ICON_LIST = [{'src': ICON_URI, 'mimeType': 'image/svg+xml', 'sizes': ['any']}] if ICON_URI else []
+
+
+def _panel_snapshot(rep, ctx):
+    """Only registered Markdown rules get opaque handles local to this panel and snapshot."""
+    core.update_editor(ctx.setdefault('editor', {}), rep)
+    old = ctx.get('rules', {}) if ctx.get('selected') == rep['id'] else {}
+    ctx['selected'] = rep['id']
+    rules = ctx['rules'] = {}
+    readonly = ctx['readonly'] = set()
+    out = _strip_ui_handles(rep)
+    if not rep['id']:
+        return out
+    for group in ('rules', 'skills'):
+        for src, dst in zip(rep['inv'][group], out['inv'][group]):
+            key = src.get('key')
+            if key and (src.get('manageable') or src.get('pluginRule')):
+                if src.get('pluginRule') and src.get('provider') != 'external':
+                    readonly.add(key)
+                rules[key] = old.get(key) or secrets.token_urlsafe(18)
+                dst['key'] = rules[key]
+    for src, dst in zip(rep['instructions'], out['instructions']):
+        if src.get('kind') == 'rule' and src.get('fileKey') in rules:
+            dst['fileKey'] = rules[src['fileKey']]
+    for msg, copy_msg in zip(rep['messages'], out['messages']):
+        for src, dst in zip(msg['calls'], copy_msg['calls']):
+            if src.get('kind') in ('rule', 'skill') and src.get('fileKey') in rules:
+                dst['fileKey'] = rules[src['fileKey']]
+    return out
+
+
+def _follow(app, args, current):
+    """Prefer explicit host signals. Never claim journal freshness proves focus."""
+    items = [s for s in core.sessions.values() if s['app'] == app and s.get('path')]
+    hint = args.get('activeId')
+    if hint:
+        match = next((s['id'] for s in items if s['id'] == hint), '')
+        return match, 'host' if match else 'waiting'
+    root = args.get('workspace')
+    if isinstance(root, str) and root:
+        norm = lambda x: os.path.normcase(os.path.normpath(x))
+        items = [s for s in items if s.get('cwd') and norm(s['cwd']) == norm(root)]
+    focused = core.focused_session(app, items)
+    if focused is not None:
+        return focused, 'host' if focused else 'waiting'
+    event = core.session_event.latest(core.APPDATA, app)
+    if any(s['id'] == event for s in items):
+        return event, 'event'
+    items.sort(key=lambda s: s['time'], reverse=True)
+    if not items or app == 'Claude Code':
+        return '', 'waiting'
+    if len(items) > 1 and items[0]['time'] - items[1]['time'] < 8:
+        return (current if any(s['id'] == current and items[0]['time'] - s['time'] < 8 for s in items) else ''), 'ambiguous'
+    return items[0]['id'], 'recent'
 
 
 def _strip_ui_handles(rep):
@@ -179,6 +232,7 @@ body.embedded .nav-bar{padding:6px 10px;gap:6px}
   let booted = false;
   let uiToken = '';
   let hostDark = null;
+  let requestedHeight = 0;
 
   window.pureEmbedded = true;
   window.purePreferredApp = 'Codex';
@@ -239,12 +293,63 @@ body.embedded .nav-bar{padding:6px 10px;gap:6px}
       document.documentElement.dataset.theme = ctx.theme;
     }}
     const dims = ctx.containerDimensions;
-    // A preferred inline size must never cap the contents of a taller iframe.
-    if (dims && !Number.isFinite(dims.height)) {{
-      const height = dims.maxHeight > 0 && Number.isFinite(dims.maxHeight) ? dims.maxHeight : 680;
-      rpcNotify('ui/notifications/size-changed', {{ height }});
+    if (dims && !dims.height && dims.maxHeight > 0 && dims.maxHeight !== requestedHeight) {{
+      requestedHeight = dims.maxHeight;
+      rpcNotify('ui/notifications/size-changed', {{height:requestedHeight}});
     }}
+    const active = ctx.threadId ?? ctx['openai/threadId'] ?? ctx.conversationId ??
+      ctx['com.google.antigravity/conversationId'] ?? ctx['openai/session']?.threadId ?? ctx.sessionId;
+    const workspace = ctx.cwd ?? ctx.workspaceRoot;
+    if (typeof active === 'string') window.pureActiveId = /^[a-f0-9-]{{36}}$/i.test(active) ? active : '';
+    else if (workspace !== undefined && workspace !== window.pureWorkspace) window.pureActiveId = '';
+    if (typeof workspace === 'string') window.pureWorkspace = workspace;
+    if (booted && (active !== undefined || workspace !== undefined)) window.pureSync?.();
   }}
+
+  // Some panels resize the visible viewport independently of the iframe.
+  let clippedHeight = Infinity, clippedTop = 0;
+  function fitPanel() {{
+    const h = Math.min(clippedHeight, innerHeight, window.visualViewport?.height || innerHeight);
+    const size = h > 0 ? h+'px' : '100dvh';
+    document.body.style.height = size;
+    document.body.style.setProperty('--panel-top', clippedTop+'px');
+    document.body.style.setProperty('--panel-height', size);
+  }}
+  window.addEventListener('resize', fitPanel);
+  window.visualViewport?.addEventListener('resize', fitPanel);
+  fitPanel();
+  // Observe a viewport-sized probe independent of the content's own height.
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;inset:0;pointer-events:none;visibility:hidden';
+  document.body.append(probe);
+  const visibility = new IntersectionObserver(entries => {{
+    // Host and frame resizes can arrive together in one batch.
+    const entry = entries[entries.length - 1];
+    if (!entry.isIntersecting) return;
+    const visible = entry.intersectionRect;
+    clippedTop = Math.max(0, visible.top);
+    clippedHeight = visible.height > 0 ? visible.height : Infinity;
+    fitPanel();
+  }}, {{threshold:Array.from({{length:101}}, (_,i)=>i/100)}});
+  visibility.observe(probe);
+  // A host can scroll the iframe without changing its intersection ratio.
+  // Refresh both bounds on focus changes and when a modal enters the top layer.
+  function refreshBounds() {{
+    visibility.unobserve(probe);
+    visibility.observe(probe);
+  }}
+  document.addEventListener('focusin', refreshBounds);
+  new MutationObserver(refreshBounds).observe(document.getElementById('dlg'), {{
+    attributes:true, attributeFilter:['open']
+  }});
+  let measure;
+  window.addEventListener('resize', () => {{
+    clearTimeout(measure);
+    measure = setTimeout(() => {{
+      visibility.unobserve(probe);
+      visibility.observe(probe);
+    }}, 100);
+  }});
 
   const pureBridge = {{
     addEventListener(type, fn) {{
@@ -266,8 +371,13 @@ body.embedded .nav-bar{padding:6px 10px;gap:6px}
         return;
       }}
       rpcRequest('tools/call', {{
-        name: 'pure_ui_rpc',
-        arguments: {{
+        name: ['save','delete','create','restore'].includes(msg.op) ? 'pure_save_rule' : 'pure_ui_rpc',
+        arguments: ['save','delete','create','restore'].includes(msg.op) ? {{
+          token: uiToken, id: msg.id, action: msg.op, scope: msg.scope || '',
+          key: msg.key || '', version: msg.version || '', text: msg.text || '',
+        }} : {{
+          key: msg.key || '', follow: Boolean(msg.follow),
+          activeId: window.pureActiveId || '', workspace: window.pureWorkspace || '',
           token: uiToken,
           op: String(msg.op || ''),
           id: typeof msg.id === 'string' ? msg.id : '',
@@ -278,7 +388,7 @@ body.embedded .nav-bar{padding:6px 10px;gap:6px}
       }}).then(res => {{
         if (tornDown) return;
         if (res && res.isError) {{
-          const txt = res.content && res.content[0] && res.content[0].text ? res.content[0].text : 'Ошибка MCP сервера';
+          const txt = res._meta?.pure?.error || (res.content && res.content[0] && res.content[0].text ? res.content[0].text : 'Ошибка MCP сервера');
           emit({{ seq, error: txt }});
           return;
         }}
@@ -301,10 +411,19 @@ body.embedded .nav-bar{padding:6px 10px;gap:6px}
       div.className = 'empty';
       div.textContent = text;
       box.replaceChildren(div);
+      document.body.classList.remove("loading");
     }}
   }}
 
   function bootWithMeta(pureMeta) {{
+    if (booted && pureMeta?.token) {{
+      window.pureRebind(() => {{
+        uiToken = pureMeta.token;
+        window.pureThreadId = pureMeta.threadId || '';
+        if (window.pureThreadId) window.pureActiveId = '';
+      }});
+      return;
+    }}
     if (pureMeta && typeof pureMeta === 'object') {{
       if (typeof pureMeta.token === 'string' && pureMeta.token) uiToken = pureMeta.token;
       if (typeof pureMeta.app === 'string' && pureMeta.app) window.purePreferredApp = pureMeta.app;
@@ -464,25 +583,54 @@ class PureMcpServer:
                     return uid
             return ''
 
-        core.list_sessions(include_icons=False)
+        if not all(uid in core.sessions for uid in valid_uuids):
+            core.list_sessions(include_icons=False)
         for uid in valid_uuids:
             s = core.sessions.get(uid)
             if s and s.get('app') == app and s.get('path'):
                 return uid
         return ''
 
-    def _handle_ui_rpc(self, args):
+    def _handle_ui_rpc(self, args, meta=None, write=False):
         if not isinstance(args, dict):
             return self._ui_error('Некорректные аргументы')
         ctx = self._check_token(args.get('token'))
         if not ctx:
             return self._ui_error('Доступ запрещён: недействительный токен панели Pure')
         op = args.get('op')
-        if op not in ALLOWED_OPS:
+        if op not in (('save','delete','create','restore') if write else ALLOWED_OPS):
             return self._ui_error('Операция не разрешена в встроенном режиме')
 
         app = ctx['app']
         bound_thread = ctx['thread_id']
+        if op in ('create', 'restore'):
+            try:
+                return self._ui_ok(core.manage_markdown(args, ctx.get('editor', {})))
+            except (ValueError, OSError) as exc:
+                return self._ui_error(exc)
+        if op in ('read', 'save', 'delete'):
+            key = next((k for k, handle in ctx.get('rules', {}).items() if handle == args.get('key')), None)
+            if not key or not ctx.get('selected') or ctx['selected'] != args.get('id'):
+                return self._ui_error('Обновите список инструкций')
+            try:
+                if op == 'delete':
+                    return self._ui_ok(core.manage_markdown(dict(args, key=key), ctx['editor']))
+                readonly = key in ctx.get('readonly', ())
+                if readonly and op != 'read':
+                    return self._ui_error('Только чтение')
+                data = core.fileop(dict(args, key=key))
+                if readonly:
+                    data['editable'] = False
+                return self._ui_ok(data)
+            except (ValueError, OSError) as exc:
+                return self._ui_error(exc)
+        verified = ''
+        if meta and args.get('follow') and op in ('poll', 'inspect'):
+            verified = self._resolve_verified_thread(app, meta)
+            if verified and verified != bound_thread:
+                ctx.pop('rules', None)
+                ctx.pop('focused', None)
+                ctx['thread_id'] = bound_thread = verified
         req_id = args.get('id') if isinstance(args.get('id'), str) else ''
         target_id = bound_thread if bound_thread else req_id.strip()
 
@@ -500,6 +648,23 @@ class PureMcpServer:
             }
             return self._ui_ok(res)
 
+        raw = core.list_sessions(include_icons=False) if op == 'poll' or not core.sessions else None
+        # A browser hint alone cannot change a server-bound panel. For a reused
+        # panel, follow a local transition only after seeing the original chat.
+        mode = 'host' if bound_thread else 'pinned'
+        if bound_thread and args.get('follow'):
+            items = [s for s in core.sessions.values() if s['app'] == app and s.get('path')]
+            focused = core.focused_session(app, items)
+            if focused == bound_thread:
+                ctx['focused'] = focused
+            elif not verified and focused is not None and (
+                    ctx.get('focused') == bound_thread or (focused and focused == args.get('activeId'))):
+                if focused:
+                    ctx['focused'] = ctx['thread_id'] = bound_thread = target_id = focused
+                else:
+                    target_id, mode = '', 'waiting'
+        if not bound_thread and args.get('follow'):
+            target_id, mode = _follow(app, args, req_id)
         if target_id:
             if not core.UUID_RE.fullmatch(target_id):
                 return self._ui_error('Некорректный идентификатор сессии')
@@ -511,18 +676,17 @@ class PureMcpServer:
 
         if op == 'inspect':
             q = {'app': app, 'id': target_id, 'empty': not bool(target_id), 'follow': False}
-            snap = _strip_ui_handles(core.inspect_target(q))
+            snap = _panel_snapshot(core.inspect_target(q, (core.sessions.get(target_id), mode)), ctx)
             return self._ui_ok(snap)
 
         # op == 'poll'
-        raw = core.list_sessions(include_icons=False)
         out = {
             'sessions': _clean_sessions(raw.get('sessions'), app, bound_thread),
             'running': {k: bool(v) if k == app else False for k, v in (raw.get('running') or {}).items()},
         }
         if args.get('overview'):
             q = {'app': app, 'id': target_id, 'empty': not bool(target_id), 'follow': False}
-            snap = _strip_ui_handles(core.inspect_target(q))
+            snap = _panel_snapshot(core.inspect_target(q, (core.sessions.get(target_id), mode)), ctx)
             if args.get('hash') and snap.get('hash') == args.get('hash'):
                 out['unchanged'] = True
             else:
@@ -620,6 +784,10 @@ class PureMcpServer:
                     'op': {'type': 'string', 'enum': list(ALLOWED_OPS)},
                     'id': {'type': 'string'},
                     'hash': {'type': 'string'},
+                    'follow': {'type': 'boolean'},
+                    'activeId': {'type': 'string'},
+                    'workspace': {'type': 'string'},
+                    'key': {'type': 'string'},
                     'overview': {'type': 'boolean'},
                     'full': {'type': 'boolean'},
                 },
@@ -636,7 +804,18 @@ class PureMcpServer:
                 },
             },
         }
-        return [inspector_tool, rpc_tool]
+        save_tool = {
+            'name': 'pure_save_rule', 'title': 'Pure · Manage Markdown',
+            'description': 'Create, update, back up, delete or restore a user instruction or skill file.',
+            'inputSchema': {
+                'type': 'object',
+                'properties': {key: {'type': 'string'} for key in ('token', 'id', 'key', 'version', 'text', 'action', 'scope')},
+                'required': ['token', 'id', 'key', 'version', 'text'],
+            },
+            'annotations': {'readOnlyHint': False, 'destructiveHint': True, 'openWorldHint': False},
+            '_meta': {'ui': {'visibility': ['app']}},
+        }
+        return [inspector_tool, rpc_tool, save_tool]
 
     def resource_meta(self):
         return {
@@ -765,11 +944,14 @@ class PureMcpServer:
                     },
                 }
 
-            if name == 'pure_ui_rpc':
+            if name in ('pure_ui_rpc', 'pure_save_rule'):
+                write = name == 'pure_save_rule'
+                if write:
+                    args = dict(args, op=args.get('action', 'save'))
                 return {
                     'jsonrpc': '2.0',
                     'id': req_id,
-                    'result': self._handle_ui_rpc(args),
+                    'result': self._handle_ui_rpc(args, req_meta, write),
                 }
 
             return {

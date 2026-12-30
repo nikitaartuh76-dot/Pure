@@ -8,7 +8,7 @@ from pathlib import Path
 root = Path('.').resolve()
 dist = root / 'dist'
 dist.mkdir(parents=True, exist_ok=True)
-version = '0.3.1'
+version = '0.3.4'
 
 runtime_files = [
     'mcp_server.py', 'core.py', 'harness.py', 'session_event.py', 'ru_desc.py', 'icon_resolver.py',
@@ -71,7 +71,7 @@ write_json(codex_plugin / '.codex-plugin' / 'plugin.json', {
     'interface': {
         'displayName': 'Pure',
         'shortDescription': 'Inspect session timeline, context window, and connected tools',
-        'longDescription': 'Local read-only session inspector inside Codex conversations with Timeline, Context, Connected, and Chats tabs.',
+        'longDescription': 'Local session inspector and instruction editor inside Codex conversations with Timeline, Context, Connected, and Chats tabs.',
         'developerName': 'Pure',
         'category': 'Developer Tools',
         'capabilities': ['Interactive', 'Read'],

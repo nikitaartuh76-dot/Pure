@@ -102,7 +102,7 @@ def shared_classification(items, ambiguous=False):
 
 def component_label(x):
     provider = {'builtin': 'Встроенный', 'external': 'Внешний', 'user': 'Пользовательский'}
-    scope = {'global': 'глобально', 'project': 'в проекте'}
+    scope = {'global': 'глобально', 'project': 'в проекте', 'local': 'лично в проекте', 'session': 'в этой сессии'}
     return ' · '.join(filter(None, (provider.get(x['provider'], 'Источник неизвестен'),
                                     scope.get(x['appliesTo'], 'область неизвестна'), x.get('projectSubpath'))))
 
@@ -225,7 +225,7 @@ def item(kind, name, path='', **kw):
 def rule(p, scope, plugin='', logo='', rule_scope='global', origin='', subpath=''):
     t = read(p)
     org = origin or ('project' if rule_scope == 'project' else 'global')
-    return item('rule', p.name if p.name != 'SKILL.md' else p.parent.name, p, scope=scope, plugin=plugin, ruleScope=rule_scope, origin=org, projectSubpath=subpath, tokens=tok(t), size=tok(t), key=reg(p, True), text=t, logo=logo)
+    return item('rule', p.name if p.name != 'SKILL.md' else p.parent.name, p, scope=scope, plugin=plugin, ruleScope=rule_scope, origin=org, projectSubpath=subpath, tokens=tok(t), size=tok(t), key=reg(p, org != 'builtin'), text=t, logo=logo, state='on' if t.strip() else 'empty')
 
 
 def skill_file(p, scope, plugin='', listed=False, logo='', origin='global', subpath=''):
@@ -296,7 +296,7 @@ def project(cwd, names, subs, rules, skills, hooks=None, plugins=None, mcp=None)
                 seen_r.add(canon(p))
                 rules.append(rule(p, sc, rule_scope='project', origin='project', subpath=subp))
         for s in subs:
-            for p in sorted((b/s/'rules').glob('*.md')) if (b/s/'rules').is_dir() else []:
+            for p in sorted((b/s/'rules').rglob('*.md')) if (b/s/'rules').is_dir() else []:
                 if safe_is_file(p) and canon(p) not in seen_r:
                     seen_r.add(canon(p))
                     rules.append(rule(p, sc, rule_scope='project', origin='project', subpath=subp))
@@ -365,6 +365,13 @@ def agy_inventory(cwd, seen=None):
     cfg = as_dict(jload(G/'config.json').get('plugins'))
     ck = reg(G/'config.json', False)
     rules, skills, plugins, mcp, hooks = [], [], [], [], []
+    hj = G/'hooks.json'
+    if safe_is_file(hj):
+        for group, spec in jload(hj).items():
+            for event, commands in as_dict(spec).items():
+                if commands:
+                    hooks.append(item('hook', event, hj, scope='Глобальный', origin='global',
+                                      desc=str(group), key=reg(hj, False)))
     if safe_is_file(G/'GEMINI.md'):
         rules.append(rule(G/'GEMINI.md', 'Глобальное (ваше)', origin='global'))
     for p in sorted((A/'builtin'/'skills').glob('*/SKILL.md')) if (A/'builtin'/'skills').is_dir() else []:
@@ -409,7 +416,7 @@ def agy_inventory(cwd, seen=None):
             names.append(s)
         for p in ph:
             hooks.append(item('hook', p.name, p, scope=scope, plugin=name, origin=p_origin, key=reg(
-                p, False), state='on' if on else 'off', size=tok(read(p)), logo=logo))
+                p, False), state=('on' if p == hj else 'unverified') if on else 'off', size=tok(read(p)), logo=logo))
         ver = str(meta.get('version') or '')
         plugins.append(item('plugin', str(meta.get('displayName') or name), d, id=name, dir=d.name, desc=str(meta.get('description') or ''), scope=('Встроен в Antigravity' if builtin else (f'v{ver}' if ver else '')), origin=p_origin, state='on' if on else 'off', config=ck,
                             key=reg(d/'plugin.json', False), parts=dict(skills=len(ps), mcp=len(servers), rules=len(pr), hooks=len(ph)), servers=names, logo=logo))
@@ -452,6 +459,10 @@ def add_codex_rule(rules, folder, scope, level, subpath=''):
         if safe_is_file(p) and read(p).strip():
             rules.append(rule(p, scope, rule_scope=level, subpath=subpath))
             return
+    # Keep an existing blank instruction file editable without counting it as loaded.
+    default = folder / 'AGENTS.md'
+    if safe_is_file(default) and not read(default).strip():
+        rules.append(rule(default, scope, rule_scope=level, subpath=subpath))
 
 
 def codex_market_origin(market):
@@ -567,7 +578,7 @@ def codex_inventory(cwd, seen):
         if not on:
             for x in own:
                 x['state'] = 'off'
-        hookn = 0 if local else sum(1 for h in hook_state if str(h).startswith(str(key)+':'))
+        hookn = sum(1 for h in hook_state if not local and str(h).startswith(str(key)+':'))
         servers = {}
         if d:
             declaration = meta.get('mcpServers')
@@ -609,12 +620,22 @@ def codex_inventory(cwd, seen):
                     p = cand
             except (OSError, ValueError):
                 pass
-        hooks.append(item('hook', ev.split(':')[0] or rest, p or '', scope='Плагин '+name, plugin=name, origin=plug_origins.get(name, 'global'), key=reg(
+        if not market:
+            continue
+        enabled = next((on for k, on, _, sub in plugins_raw if k == plug and sub is None), None)
+        state = 'off' if enabled is False else 'on' if enabled and p else 'unverified'
+        hooks.append(item('hook', ev.split(':')[0] or rest, p or '', scope='Плагин '+name, plugin=name,
+                          state=state, origin=codex_market_origin(market), key=reg(
             p, False) if p else '', desc=f, size=tok(read(p)) if p else 0, logo=plug_logos.get(name, '')))
     if safe_is_file(C/'hooks.json'):
         hooks.append(item('hook', 'hooks.json', C/'hooks.json', scope='Глобальный', origin='global',
                      key=reg(C/'hooks.json', True), size=tok(read(C/'hooks.json'))))
     project(cwd, ['AGENTS.override.md', 'AGENTS.md'], [], rules, skills, hooks)
+    for folder, sc, subp, settings, pk in project_dirs:
+        hj = folder/'.codex'/'hooks.json'
+        if safe_is_file(hj):
+            hooks.append(item('hook', hj.name, hj, scope=sc, origin='project', projectSubpath=subp,
+                              key=reg(hj, False), size=tok(read(hj))))
     budget = as_int(conf.get('project_doc_max_bytes', 32768))
     for r in rules:
         if r['ruleScope'] != 'project':
@@ -649,13 +670,18 @@ def claude_inventory(cwd, seen=None):
     settings = jload(L/'settings.json')
     sk = reg(L/'settings.json', True)
     rules = [rule(p, 'Глобальное (ваше)', origin='global') for p in (L/'CLAUDE.md',) if safe_is_file(p)]
+    rules.extend(rule(p, 'Глобальное (ваше)', origin='global') for p in sorted((L/'rules').rglob('*.md')) if safe_is_file(p))
     skills = [skill_file(p, 'Глобальный', origin='global')
               for p in sorted((L/'skills').glob('*/SKILL.md'))] if (L/'skills').is_dir() else []
     plugins, mcp, hooks = [], [], []
     enabled = as_dict(settings.get('enabledPlugins'))
-    for key, inst in as_dict(jload(L/'plugins'/'installed_plugins.json').get('plugins')).items():
+    installed = as_dict(jload(L/'plugins'/'installed_plugins.json').get('plugins'))
+    for key, entry in ((key, as_dict(record)) for key, inst in installed.items()
+                       for record in (inst if isinstance(inst, list) else [inst])):
         name = str(key).split('@')[0]
-        entry = as_dict(inst[0] if isinstance(inst, list) and inst else inst)
+        if entry.get('projectPath') and (not cwd or not Path(cwd).is_relative_to(str(entry['projectPath']))):
+            continue
+        start = len(mcp)
         raw_path = str(entry.get('installPath') or '').strip()
         d = Path(raw_path) if raw_path else None
         on = bool(enabled.get(key, True))
@@ -671,6 +697,9 @@ def claude_inventory(cwd, seen=None):
             mcp.append(mcp_item(s, c, name, on, sk, logo=logo, folder=d, origin=p_origin, path=d/'.mcp.json'))
         plugins.append(item('plugin', name, d or '', id=name, scope=str(entry.get('version') or ''), origin=p_origin, state='on' if on else 'off', config=sk, parts=dict(
             skills=len(ps), mcp=len(servers), rules=0, hooks=0), servers=list(servers), logo=logo))
+        if entry.get('scope') == 'local':
+            for child in [plugins[-1], *ps, *mcp[start:]]:
+                child['appliesTo'] = 'local'
     cj = H/'.claude.json'
     data = jload(cj)
     ck = reg(cj, True)
@@ -699,7 +728,11 @@ def claude_inventory(cwd, seen=None):
                         hooks.append(item('hook', ev, sf, scope=sc, origin='project', projectSubpath=subp, key=sfk))
             if (folder/'.git').exists():
                 break
-    project(cwd, ['CLAUDE.md', 'CLAUDE.local.md'], ['.claude'], rules, skills, hooks, plugins, mcp)
+    project(cwd, ['CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md'], ['.claude'], rules, skills, hooks, plugins, mcp)
+    for entry in rules + hooks + mcp + plugins + skills:
+        if entry['appliesTo'] == 'project' and (Path(entry['path']).name in ('CLAUDE.local.md', 'settings.local.json')
+                or entry['path'] == str(cj)):
+            entry['appliesTo'] = 'local'
     return dict(rules=rules, skills=skills, plugins=plugins, mcp=mcp, hooks=hooks)
 
 
@@ -820,9 +853,9 @@ def session_instructions(app, s, inv, cwd=''):
             headers = _codex_rule_origins_from_text(norm_b, cwd) if kind == 'rule' and app == 'Codex' else []
             if len(headers) > 1:
                 matches = []
-            elif len(headers) == 1 and len(matches) == 1 and headers[0]['origin'] == 'project':
-                if matches[0]['origin'] != 'project' or headers[0]['projectSubpath'] != matches[0]['projectSubpath']:
-                    matches = []
+            elif len(headers) == 1:
+                matches = [r for r in matches if r['origin'] == headers[0]['origin']
+                           and r['projectSubpath'] == headers[0]['projectSubpath']]
             r = matches[0] if len(matches) == 1 else {}
             org = r.get('origin', '') if kind == 'rule' else ''
             subp = r.get('projectSubpath', '') if kind == 'rule' else ''
@@ -832,6 +865,8 @@ def session_instructions(app, s, inv, cwd=''):
                 origins = collect_origins(matches, 'rule')
             elif kind == 'rule' and not matches:
                 origins = headers
+                if not headers and norm_b.lstrip().startswith('<user_instructions>'):
+                    axes = dict(provider='user', appliesTo='session')
             elif kind == 'catalog':
                 if any(w in name.lower() for w in ('скилл', 'навык', 'skill')):
                     listed_sk = [x for x in inv.get('skills', []) if x.get('listed')]
@@ -851,6 +886,8 @@ def session_instructions(app, s, inv, cwd=''):
                     org = 'builtin'
             elif kind in ('system', 'developer', 'environment'):
                 org = 'builtin'
+                if kind == 'environment':
+                    axes = dict(provider='builtin', appliesTo='session')
             elif kind == 'memory':
                 org = 'global'
             if origins:
@@ -1119,6 +1156,8 @@ def annotate(inv, s, usage, cwd=''):
                 c['hint'] += ' Результат сопоставлен по порядку, без идентификатора.'
             if c['kind'] == 'skill' and not c.get('event'):
                 c['hint'] += ' Вывод инструмента не доказывает, что модель получила всю инструкцию или следовала ей.'
+            if c['kind'] in ('system', 'environment', 'developer'):
+                attach_origin(c, dict(origin='builtin', appliesTo='session' if c['kind'] == 'environment' else 'global'))
             if c['kind'] == 'mcp':
                 srv = c['name'].split('·')[0].strip()
                 c['logo'] = mcp_logos.get(norm(srv), '') or c.get('logo', '')
@@ -1211,10 +1250,15 @@ def annotate(inv, s, usage, cwd=''):
                     body = '\n'+c.get('detail', '').replace('\r\n', '\n').strip()+'\n'
                     matches = [r for r in inv['rules'] if r.get('text', '').strip()
                                and '\n'+r['text'].replace('\r\n', '\n').strip()+'\n' in body]
+                    headers = _codex_rule_origins_from_text(body, cwd)
+                    if headers:
+                        matches = [r for r in matches if len(headers) == 1 and
+                                   (r['origin'], r['projectSubpath']) == (headers[0]['origin'], headers[0]['projectSubpath'])]
                     if len(matches) == 1:
                         matches[0].update(inPrompt=True, jump=event_id)
                 if len(matches) == 1:
                     attach_origin(c, matches[0])
+                    c.update(fileKey=matches[0]['key'], filePath=matches[0]['path'])
                 elif len(matches) > 1:
                     c.update(shared_classification(matches))
                 elif c.get('filePath'):
@@ -1253,11 +1297,43 @@ def annotate(inv, s, usage, cwd=''):
     return msgs
 
 
+def include_read_rules(app, session, inv, cwd):
+    # A nested file read is evidence of use, not automatic startup context.
+    root = find_project_root(cwd)
+    if not root:
+        return
+    names = {'Codex': {'agents.md', 'agents.override.md'},
+             'Antigravity': {'agents.md', 'gemini.md'},
+             'Claude Code': {'claude.md', 'claude.local.md'}}[app]
+    seen = {canon(r['path']) for r in inv['rules']}
+    for msg in session['messages']:
+        for call in msg['calls']:
+            if call['kind'] not in ('file_read', 'rule') or call.get('event'):
+                continue
+            for raw in [call.get('filePath'), *call.get('readPaths', [])]:
+                if not raw or Path(raw).name.lower() not in names:
+                    continue
+                p = Path(cwd)/raw
+                try:
+                    if not p.is_relative_to(root) or p.resolve() != p or not safe_is_file(p) or canon(p) in seen:
+                        continue
+                    info = project_scope_info(p, cwd)
+                    if not info or any(x.startswith('.') for x in p.relative_to(root).parts[:-1]):
+                        continue
+                    entry = rule(p, info['scope'], rule_scope='project', subpath=info['subpath'])
+                    entry['state'] = 'manual'
+                    inv['rules'].append(entry)
+                    seen.add(canon(p))
+                except (ValueError, OSError, RuntimeError):
+                    continue
+
+
 def report(app, sid, path, cwd, history, overrides):
     s = parsed(app, path) if path else blank()
     cwd = s['cwd'] or cwd
     usage = [CACHE[(app, p)][1] for p in history if (app, p) in CACHE]
     inv = INVENTORY[app](cwd, s)
+    include_read_rules(app, s, inv, cwd)
     inst = session_instructions(app, s, inv, cwd)
     msgs = annotate(inv, s, usage, cwd)
     limit, guess = limit_for(s['model'], s, overrides)

@@ -255,6 +255,9 @@ def codex_session(path, s=None, rows=None):
             elif name in ('spawn_agent', 'spawnAgent'):
                 c = add_call(s, 'agent', str(args.get('task_name') or 'Субагент'),
                              'Запуск субагента', tok(val_s), str(args.get('message') or val_s), True, ts)
+            elif name in ('edit_file', 'write_file', 'Edit', 'Write', 'MultiEdit'):
+                fp = str(args.get('file_path') or args.get('path') or args.get('Path') or '')
+                c = add_call(s, 'file_edit', Path(fp).name if fp else name, 'Изменение файла', tok(val_s), val_s, True, ts, fp)
             elif name == 'apply_patch':
                 m_f = re.search(r'\*\*\* (?:Update|Add|Delete) File:\s*(.+)', val_s)
                 fp = m_f.group(1).strip() if m_f else ''

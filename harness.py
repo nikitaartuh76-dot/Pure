@@ -1315,15 +1315,19 @@ def include_read_rules(app, session, inv, cwd):
                     continue
                 p = Path(cwd)/raw
                 try:
-                    if not p.is_relative_to(root) or p.resolve() != p or not safe_is_file(p) or canon(p) in seen:
+                    rp = p.resolve()
+                    # Compare against resolved parent so Windows 8.3 short paths (e.g. RUNNER~1) pass while symlinks fail.
+                    if (not rp.is_relative_to(root) or p.is_symlink() or p.parent.is_symlink()
+                            or os.path.normcase(str(rp)) != os.path.normcase(str(p.parent.resolve()/p.name))
+                            or not safe_is_file(rp) or canon(rp) in seen):
                         continue
-                    info = project_scope_info(p, cwd)
-                    if not info or any(x.startswith('.') for x in p.relative_to(root).parts[:-1]):
+                    info = project_scope_info(rp, cwd)
+                    if not info or any(x.startswith('.') for x in rp.relative_to(root).parts[:-1]):
                         continue
-                    entry = rule(p, info['scope'], rule_scope='project', subpath=info['subpath'])
+                    entry = rule(rp, info['scope'], rule_scope='project', subpath=info['subpath'])
                     entry['state'] = 'manual'
                     inv['rules'].append(entry)
-                    seen.add(canon(p))
+                    seen.add(canon(rp))
                 except (ValueError, OSError, RuntimeError):
                     continue
 

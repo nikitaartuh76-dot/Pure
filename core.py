@@ -424,7 +424,7 @@ def user_markdown(item, cwd):
     if cwd:
         roots.extend(b / sub / 'skills' for b in (Path(cwd), *Path(cwd).parents)
                      for sub in ('.agents', '.agent', '.claude', '.codex'))
-    return any(path.is_relative_to(root) for root in roots)
+    return any(path.is_relative_to(root.resolve()) for root in roots)
 
 
 def _new_markdown(path, data):
@@ -523,9 +523,10 @@ def inspect_target(q, selected=None):
             item['manageable'] = user_markdown(item, rep['cwd'])
             if group == 'rules' and item.get('key') and item.get('plugin'):
                 registered = FILES.get(item['key'])
-                path = Path(item['path'])
-                if (registered and registered[0] == path and path.suffix.lower() == '.md'
-                        and path.parent.name == 'rules' and path.parent.parent.parent.name == 'plugins'):
+                if (registered and harness.canon(registered[0]) == harness.canon(item['path'])
+                        and registered[0].suffix.lower() == '.md'
+                        and registered[0].parent.name == 'rules'
+                        and registered[0].parent.parent.parent.name == 'plugins'):
                     item['pluginRule'] = True
     if __name__ == '__main__':
         update_editor(DESKTOP_EDITOR, rep)
